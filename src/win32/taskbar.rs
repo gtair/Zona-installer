@@ -1,8 +1,4 @@
 //! Win32 taskbar flash for when user input is needed.
-//!
-//! [`flash`] requests one via `FlashWindowEx`; [`flash_own_window`] locates this
-//! process's own top-level window (by owning process, never by title) and
-//! flashes it, so the core needs no window handle.
 
 use windows_sys::Win32::Foundation::{
     GetLastError, SetLastError, ERROR_INVALID_WINDOW_HANDLE, ERROR_SUCCESS, HWND, LPARAM,
@@ -188,7 +184,6 @@ mod tests {
         assert!(flash(std::ptr::null_mut()).is_err());
     }
 
-    // ---- pure window selection (no real window is created) ----------------
 
     /// A distinguishable dummy window handle for the selection tests. It is only
     /// ever compared, never passed to Win32.

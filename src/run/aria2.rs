@@ -1,21 +1,17 @@
-//! aria2c command construction + download orchestration.
-//!
-//! Downloads run as one `aria2c.exe` invocation fed through an `--input-file`
-//! carrying per-URL `dir=` / `out=` / `gid=` / `checksum=` blocks.
-//! [`build_input_file`] renders that body, [`build_args`] returns the flag set,
-//! and [`download`] runs the process and feeds stdout to the pure parser.
-//!
-//! Success is decided by the exit code plus the caller's own SHA-256 pass, never
-//! from GIDs; results are mapped back to assets by `path/URI`.
+//! aria2c command construction and download orchestration. One `aria2c.exe`
+//! invocation fed through an `--input-file`; success is the exit code plus the
+//! caller's own SHA-256 pass, never GIDs.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::{run_tool, ChildRunner};
 use crate::config::Asset;
-use crate::error::Result;
+use crate::error::{aria2_exit_reason, AppError, Result};
 use crate::toolout::aria2::{
-    gid_for, parse_file_line, parse_summary_line, strip_ansi, Aria2FileProgress,
+    gid_for, parse_file_line, parse_results_table, parse_summary_line, strip_ansi,
+    Aria2FileProgress,
 };
 
 /// The bundled tool name used in [`crate::error::AppError::Tool`] reports.
@@ -27,6 +23,9 @@ AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 
 /// The indentation used for the per-URL option lines inside the input file.
 const OPTION_INDENT: &str = "  ";
+
+/// Upper bound on the captured stdout kept for post-run error parsing.
+const CAPTURE_CAP: usize = 256 * 1024;
 
 /// Render an aria2c `--input-file` body for `assets`.
 ///
@@ -90,7 +89,7 @@ pub fn build_args(input_file: &Path, log_file: &Path) -> Vec<String> {
         "--summary-interval=1".to_string(),
         "--console-log-level=warn".to_string(),
         format!("--log={}", log_file.display()),
-        "--log-level=info".to_string(),
+        "--log-level=error".to_string(),
         "--seed-time=0".to_string(),
         format!("--user-agent={USER_AGENT}"),
     ]
@@ -106,7 +105,7 @@ pub fn build_args(input_file: &Path, log_file: &Path) -> Vec<String> {
 ///
 /// The result is `Ok(())` only on a zero exit code; a non-zero exit becomes an
 /// [`crate::error::AppError::Tool`] carrying the aria2c log path. Success is
-/// judged from the exit code plus the caller's own SHA-256 pass — never from
+/// judged from the exit code plus the caller's own SHA-256 pass, never from
 /// GIDs.
 pub fn download(
     runner: &dyn ChildRunner,
@@ -126,6 +125,9 @@ pub fn download(
     }
     let mut buffer = LineBuffer::new();
     let mut pending: Option<Aria2FileProgress> = None;
+    // The `Download Results` table sits at the tail of the stream, so keep the
+    // last `CAPTURE_CAP` bytes rather than the first.
+    let mut captured: VecDeque<u8> = VecDeque::with_capacity(CAPTURE_CAP);
 
     let result = run_tool(
         runner,
@@ -133,6 +135,10 @@ pub fn download(
         "download assets",
         &mut cmd,
         &mut |chunk| {
+            captured.extend(chunk.iter().copied());
+            if captured.len() > CAPTURE_CAP {
+                captured.drain(..captured.len() - CAPTURE_CAP);
+            }
             buffer.push(chunk, &mut |line| {
                 process_line(line, &mut pending, on_progress);
             });
@@ -143,7 +149,13 @@ pub fn download(
     // Emit a final record if the stream ended without a trailing separator.
     buffer.flush(&mut |line| process_line(line, &mut pending, on_progress));
 
-    result.map(|_| ())
+    match result {
+        Ok(_) => Ok(()),
+        Err(error) => Err(enrich_tool_error(
+            error,
+            &captured.into_iter().collect::<Vec<u8>>(),
+        )),
+    }
 }
 
 /// Recover the aria2c log path from a `--log=<path>` argument, if present.
@@ -170,6 +182,41 @@ fn process_line(
             on_progress(progress);
         }
     }
+}
+
+/// Enriches a failed aria2c [`AppError::Tool`] with its exit reason and the
+/// basenames of any `ERR` rows in the captured output.
+fn enrich_tool_error(error: AppError, captured: &[u8]) -> AppError {
+    match error {
+        AppError::Tool {
+            tool,
+            context,
+            exit_code,
+            log_path,
+            ..
+        } => AppError::Tool {
+            tool,
+            context,
+            exit_code,
+            log_path,
+            reason: exit_code.and_then(aria2_exit_reason),
+            failing_files: failing_basenames(captured),
+        },
+        other => other,
+    }
+}
+
+/// Basenames of the `ERR` rows in aria2c's `Download Results` table.
+fn failing_basenames(raw: &[u8]) -> Vec<String> {
+    parse_results_table(&strip_ansi(raw))
+        .into_iter()
+        .filter(|row| row.status == "ERR")
+        .filter_map(|row| {
+            Path::new(&row.path)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .collect()
 }
 
 /// Accumulates streamed bytes and hands out complete lines.
@@ -349,7 +396,7 @@ mod tests {
             "--summary-interval=1".to_string(),
             "--console-log-level=warn".to_string(),
             r"--log=C:\Zona\installer\logs\aria2c.log".to_string(),
-            "--log-level=info".to_string(),
+            "--log-level=error".to_string(),
             "--seed-time=0".to_string(),
             format!("--user-agent={USER_AGENT}"),
         ];
@@ -402,6 +449,22 @@ mod tests {
             }
             other => panic!("expected a Tool error, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn failing_basenames_lists_only_err_rows() {
+        let raw = b"Download Results:\n\
+                    gid   |stat|avg speed  |path/URI\n\
+                    000000|OK  |    1MiB/s|a/ok.bin\n\
+                    000001|ERR |    0B/s  |C:\\Zona\\installer\\downloads\\bad.7z.001\n\
+                    000002|ERR |    0B/s  |https://example.com/missing.bin\n\
+                    Status Legend:\n";
+        assert_eq!(
+            failing_basenames(raw),
+            vec!["bad.7z.001".to_string(), "missing.bin".to_string()]
+        );
+
+        assert!(failing_basenames(b"no table\n").is_empty());
     }
 
     #[test]

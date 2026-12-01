@@ -1,9 +1,5 @@
-//! Pure parser for the bundled `7za.exe` stdout stream.
-//!
-//! The real binary emits ordinary `\r\n`-terminated lines mixed with bare-`\r`
-//! in-place progress records; the percent record arrives before its filename.
-//! Everything here is cosmetic: success is decided by the exit code plus an
-//! `Everything is Ok` line ([`is_success_stdout`]).
+//! Parser for the bundled `7za.exe` stdout. Progress is cosmetic; success is the
+//! exit code plus the `Everything is Ok` line.
 
 /// The literal marker `7z` prints to stdout once every operation succeeded.
 const DONE_MARKER: &[u8] = b"Everything is Ok";

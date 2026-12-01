@@ -1,14 +1,4 @@
 //! Windows desktop shortcut creation via the `IShellLink` COM API.
-//!
-//! Shortcuts are built with the proper Win32 `IShellLink` COM API, with the
-//! desktop directory resolved through `SHGetFolderPathW(CSIDL_DESKTOPDIRECTORY)`
-//! (so a OneDrive-redirected desktop resolves correctly). A shortcut may carry
-//! command-line arguments and an explicit working directory; see
-//! [`ShortcutTarget`].
-//!
-//! The `.lnk` naming rule, the working-directory default, the desktop-dir path
-//! join and the buffer decoding are pure and unit-tested; every COM/FFI call is
-//! sealed behind [`create_shortcut`] and [`create_shortcut_in`].
 
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
@@ -220,9 +210,9 @@ impl ComGuard {
     /// Initializes an apartment-threaded COM apartment for the calling thread.
     ///
     /// An already-initialized thread is tolerated: `RPC_E_CHANGED_MODE` (the
-    /// thread is already in another apartment model) is not fatal — COM is still
+    /// thread is already in another apartment model) is not fatal. COM is still
     /// usable and this guard must not uninitialize an apartment it did not
-    /// create — while any other failure is a real [`AppError::Win32`].
+    /// create; any other failure is a real [`AppError::Win32`].
     fn initialize() -> Result<Self> {
         // SAFETY: CoInitializeEx initializes COM for the calling thread and
         // dereferences nothing (`None` reserved pointer). Its HRESULT is checked

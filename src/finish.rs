@@ -1,15 +1,4 @@
-//! Finish-screen actions.
-//!
-//! [`run_actions`] runs the enabled post-install actions in a fixed order that
-//! does not depend on the checkbox order:
-//!
-//! 1. **delete downloads** — remove `installer\downloads\` recursively;
-//! 2. **start game** — launch `<drive>:\Zona\mo2\ModOrganizer.exe` with the
-//!    Anomaly profile argument.
-//!
-//! The pure parts (ordering, target path, launch command) are unit-tested; the
-//! impure parts are sealed behind the [`FinishEffects`] seam, with [`RealEffects`]
-//! doing the real game-spawn work.
+//! Finish-screen actions: delete downloads, then launch the game.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -191,6 +180,7 @@ mod tests {
             tmp: root.join("tmp"),
             deps: root.join("dependencies"),
             config: root.join("dependencies").join("config.yaml"),
+            settings: root.join("dependencies").join("settings.yaml"),
             anomaly: root.join("Zona").join("anomaly"),
             mo2: root.join("Zona").join("mo2"),
         }

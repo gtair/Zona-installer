@@ -1,9 +1,4 @@
-//! Central error type for the Zona Installer.
-//!
-//! Every fallible function in the library returns [`Result<T>`]. Errors bubble
-//! up to `app`, which records a `Phase::Fatal` carrying the message, [`ErrorId`]
-//! and (where one exists) the log path; the GUI only renders that state.
-//! `ConfigError` is defined here and re-exported by `config`.
+//! Central error type. Every fallible function returns `Result<T>`.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -80,6 +75,8 @@ pub enum AppError {
         context: String,
         exit_code: Option<i32>,
         log_path: Option<PathBuf>,
+        reason: Option<&'static str>,
+        failing_files: Vec<String>,
     },
     /// A downloaded asset did not match its expected SHA-256.
     HashMismatch {
@@ -124,6 +121,41 @@ impl AppError {
     }
 }
 
+/// Maps an aria2c exit code to a short user-facing reason, or `None` for `0`
+/// and any unmapped code.
+pub(crate) fn aria2_exit_reason(code: i32) -> Option<&'static str> {
+    Some(match code {
+        1 => "an unknown error occurred",
+        2 => "a connection timed out",
+        3 => "a file was not found on the server",
+        4 => "a file was not found on the server (repeatedly)",
+        5 => "the download was too slow and was aborted",
+        6 => "a network problem occurred",
+        7 => "the download did not finish",
+        8 => "the server does not support resuming",
+        9 => "there is not enough disk space",
+        10 => "a torrent piece length mismatch occurred",
+        11 => "aria2c was already downloading that file",
+        12 => "aria2c was already downloading that torrent",
+        13 => "the file already existed",
+        14 => "aria2c could not rename the downloaded file",
+        15 => "aria2c could not open an existing file",
+        16 => "aria2c could not create the output file",
+        17 => "a file read/write error occurred",
+        18 => "aria2c could not create a directory",
+        19 => "a server name could not be resolved",
+        22 => "the server returned an unexpected response",
+        23 => "the server redirected too many times",
+        24 => "the server refused authorization",
+        26 => "the torrent file is corrupt or incomplete",
+        27 => "the torrent link is invalid",
+        28 => "aria2c was given an invalid option",
+        29 => "the server is temporarily overloaded",
+        32 => "a download failed its checksum",
+        _ => return None,
+    })
+}
+
 impl fmt::Display for AppError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -141,10 +173,18 @@ impl fmt::Display for AppError {
                 context,
                 exit_code,
                 log_path,
+                reason,
+                failing_files,
             } => {
-                write!(f, "tool '{tool}' failed ({context})")?;
+                match reason {
+                    Some(reason) => write!(f, "tool '{tool}' failed ({reason})")?,
+                    None => write!(f, "tool '{tool}' failed ({context})")?,
+                }
                 if let Some(code) = exit_code {
                     write!(f, " with exit code {code}")?;
+                }
+                if !failing_files.is_empty() {
+                    write!(f, "; failed to download: {}", failing_files.join(", "))?;
                 }
                 if let Some(log_path) = log_path {
                     write!(f, "; see log {}", log_path.display())?;
@@ -209,6 +249,8 @@ mod tests {
                 context: "extract archive".to_string(),
                 exit_code: Some(2),
                 log_path: Some(PathBuf::from(r"C:\Zona\installer\logs\run.log")),
+                reason: None,
+                failing_files: Vec::new(),
             },
             AppError::HashMismatch {
                 asset_id: "zona_multipart".to_string(),
@@ -258,6 +300,16 @@ mod tests {
     }
 
     #[test]
+    fn aria2_exit_reason_maps_known_codes_and_none_for_unknown() {
+        assert_eq!(aria2_exit_reason(1), Some("an unknown error occurred"));
+        assert_eq!(aria2_exit_reason(7), Some("the download did not finish"));
+        assert_eq!(aria2_exit_reason(32), Some("a download failed its checksum"));
+        assert_eq!(aria2_exit_reason(0), None);
+        assert_eq!(aria2_exit_reason(21), None);
+        assert_eq!(aria2_exit_reason(-1), None);
+    }
+
+    #[test]
     fn fatal_error_id_is_the_carried_id() {
         let error = AppError::Fatal {
             message: "boom".to_string(),
@@ -278,6 +330,8 @@ mod tests {
             context: "download".to_string(),
             exit_code: Some(1),
             log_path: Some(log.clone()),
+            reason: None,
+            failing_files: Vec::new(),
         };
         assert_eq!(tool.log_path(), Some(log.as_path()));
 
@@ -293,6 +347,8 @@ mod tests {
             context: "extract".to_string(),
             exit_code: None,
             log_path: None,
+            reason: None,
+            failing_files: Vec::new(),
         };
         assert_eq!(tool_without_log.log_path(), None);
 

@@ -1,19 +1,6 @@
-//! `extract` step handler.
-//!
-//! Every archive — plain `.7z`, `.zip`, or a multipart `.7z.001` volume set — is
-//! extracted through the single bundled `7za.exe`, reusing the
-//! [`crate::run::sevenzip::extract`] seam. This module owns the orchestration:
-//!
-//! - resolve `file` / `target` relative to the install root;
-//! - point 7z at the `.001` volume for a multipart set (a step naming the base
-//!   `foo.7z` is redirected to `foo.7z.001` when that volume exists);
-//! - create the `target` directory before extracting;
-//! - with `from:` set, extract into a same-drive temp dir under `<install_root>\.tmp\`
-//!   (never the system temp, so the follow-up move is a same-volume rename), then
-//!   move each `from` sub-path's contents into `target`, stripping the prefix.
-//!
-//! `-y -aoa` (overwrite everything, merging into the target) are part of the
-//! reused [`extract_args`](crate::run::sevenzip::extract_args) flag set.
+//! `extract` step handler. Every archive is extracted through the bundled
+//! `7za.exe`; multipart `.7z.001` sets redirect to the `.001` volume, and
+//! `from:` steps extract to a same-drive temp dir before moving into `target`.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};

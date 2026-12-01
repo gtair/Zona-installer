@@ -1,9 +1,5 @@
-//! The launcher screen: three choices shown when the installer starts from its
-//! canonical home.
-//!
-//! Data-only renderer: it reads `Phase::Launcher { game_present }` and forwards
-//! `Event::LaunchInstaller` / `Event::LaunchMo2` / `Event::LaunchZona`. The MO2
-//! and Zona buttons are disabled when the game executable is not installed.
+//! The launcher screen: three choices when starting from the canonical home.
+//! Data-only renderer.
 
 use eframe::egui;
 use zona_installer::app::{Event, Phase, ViewModel};
@@ -15,6 +11,8 @@ const INSTALLER_KEY: &str = "__launcher_installer__";
 const MO2_KEY: &str = "__launcher_mo2__";
 #[cfg(test)]
 const ZONA_KEY: &str = "__launcher_zona__";
+#[cfg(test)]
+const SETTINGS_KEY: &str = "__launcher_settings__";
 
 /// Renders the launcher screen, or nothing for a phase it does not own.
 pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
@@ -63,10 +61,19 @@ pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
             events.push(Event::LaunchZona);
         }
 
+        ui.add_space(8.0);
+
+        let settings = ui.add_enabled(true, button("Settings"));
+        #[cfg(test)]
+        record_rect(SETTINGS_KEY, settings.rect, settings.enabled());
+        if settings.clicked() {
+            events.push(Event::OpenSettings);
+        }
+
         if !game_present {
             ui.add_space(12.0);
             ui.label(
-                egui::RichText::new("The game is not installed yet — run the installer first.")
+                egui::RichText::new("The game is not installed yet. Run the installer first.")
                     .size(12.0)
                     .weak(),
             );
@@ -129,6 +136,7 @@ mod tests {
             downloads: Vec::new(),
             download_status: None,
             finish_actions: Vec::new(),
+            settings_open: false,
         }
     }
 
@@ -212,6 +220,7 @@ mod tests {
                 (INSTALLER_KEY.to_string(), true),
                 (MO2_KEY.to_string(), false),
                 (ZONA_KEY.to_string(), false),
+                (SETTINGS_KEY.to_string(), true),
             ],
             "installer enabled, MO2/Zona disabled when the game is absent"
         );
@@ -232,6 +241,7 @@ mod tests {
                 (INSTALLER_KEY.to_string(), true),
                 (MO2_KEY.to_string(), true),
                 (ZONA_KEY.to_string(), true),
+                (SETTINGS_KEY.to_string(), true),
             ],
             "all three options enabled when the game is installed"
         );

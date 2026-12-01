@@ -1,11 +1,5 @@
-//! Pre-flight relocation screens: the drive picker and the "`Zona` already
-//! exists" prompt.
-//!
-//! These are data-only renderers: they read the [`ViewModel`] (`Phase::Relocation
-//! { drives }` and `Phase::RelocationTargetExists { drive }`) and forward the
-//! user's choice as [`Event::DriveChosen`] / [`Event::RelocateTarget`]. The
-//! screen renders the `drives` slice it is handed and never invents or filters
-//! drives.
+//! Pre-flight relocation screens: the drive picker and the "already exists"
+//! prompt. Data-only renderers.
 
 use eframe::egui;
 use zona_installer::app::{Event, Phase, ViewModel};
@@ -119,7 +113,6 @@ mod tests {
     use std::collections::HashSet;
     use zona_installer::app::InstallProgress;
 
-    // ---- fixtures ---------------------------------------------------------
 
     /// A fixture `ViewModel` on one of the relocation phases.
     fn view(phase: Phase) -> ViewModel {
@@ -140,6 +133,7 @@ mod tests {
             downloads: Vec::new(),
             download_status: None,
             finish_actions: Vec::new(),
+            settings_open: false,
         }
     }
 
@@ -147,7 +141,6 @@ mod tests {
         vec!["C:\\".to_string(), "D:\\".to_string()]
     }
 
-    // ---- pure helper ------------------------------------------------------
 
     /// The display path joins the trailing separator once, for both shapes of
     /// drive root the picker can hand over.
@@ -158,7 +151,6 @@ mod tests {
         assert_eq!(install_target_display("E:"), "E:\\Zona\\installer");
     }
 
-    // ---- headless driving -------------------------------------------------
 
     fn input(events: Vec<egui::Event>) -> egui::RawInput {
         egui::RawInput {
@@ -229,7 +221,6 @@ mod tests {
         events
     }
 
-    // ---- headless render: painted text ------------------------------------
 
     /// One text run the real `draw` painted this frame.
     type Painted = (egui::Pos2, String);
@@ -273,7 +264,6 @@ mod tests {
         texts.iter().any(|(_, text)| text == label)
     }
 
-    // ---- tests ------------------------------------------------------------
 
     /// The drive picker renders one button per drive and forwards the clicked one.
     #[test]

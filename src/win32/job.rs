@@ -1,9 +1,4 @@
-//! Win32 job-object wrapper.
-//!
-//! Child tools (`7za.exe`, `aria2c.exe`) are assigned to a job object configured
-//! with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`: closing the last handle terminates
-//! every member process, so a child can never outlive the installer and keep
-//! file handles on the install folder.
+//! Win32 job-object wrapper. Child tools are killed when the last handle closes.
 
 use std::os::windows::io::AsRawHandle;
 

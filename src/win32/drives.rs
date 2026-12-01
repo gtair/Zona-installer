@@ -1,8 +1,4 @@
 //! Win32 fixed-drive enumeration for the drive picker.
-//!
-//! [`fixed_local_drives`] enumerates logical drives and keeps only `DRIVE_FIXED`
-//! ones; network, removable, optical and RAM-disk drives are excluded. The
-//! bitmask filtering is pure and unit-tested; only the two raw calls are FFI.
 
 use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};

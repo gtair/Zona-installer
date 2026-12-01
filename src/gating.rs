@@ -1,9 +1,4 @@
-//! Pure gating logic: resolve which assets and steps run for a selected
-//! choice-id set.
-//!
-//! An asset or step runs iff its `choice` selector is satisfied by the selected
-//! set. The literal id `"base"` is always active; a single-string `choice` acts
-//! like a one-element list; a step with no `choice` always runs.
+//! Gating: resolve which assets and steps run for a selected choice-id set.
 
 use std::collections::HashSet;
 

@@ -1,14 +1,5 @@
-//! Background-thread plumbing for the two long operations.
-//!
-//! The download stage and the install pipeline run OFF the UI thread and feed
-//! progress back to [`App`] over an `mpsc` channel. [`start_download`] /
-//! [`start_install`] are the production [`Host`] dispatch seams; each spawns one
-//! worker thread. A *wake signal* ([`Wake`]) is invoked after every event so the
-//! GUI can repaint promptly.
-//!
-//! A worker that finishes with an `Err` must not fail silently; [`spawn_worker`]
-//! stores the terminal [`Result`], and [`App::drain_progress`] picks it up and
-//! records [`Phase::Fatal`](crate::app::Phase::Fatal).
+//! Background-thread plumbing: workers feed progress to `App` over an `mpsc`
+//! channel and invoke a wake signal after each event.
 
 use std::path::Path;
 use std::sync::mpsc::{self, Sender};
@@ -345,6 +336,7 @@ mod tests {
     use crate::error::ErrorId;
     use crate::paths::RootMode;
     use crate::preflight::{PreflightOutcome, SpawnOutcome};
+    use crate::settings::Settings;
     use crate::win32::relocate::RelocateOutcome;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -352,7 +344,6 @@ mod tests {
     /// Number of canned events the fake download producer emits.
     const CANNED: usize = 4;
 
-    // ---- injectable host fns (no real fs / Win32 / child process) ------------
 
     fn one_drive() -> Result<Vec<String>> {
         Ok(vec![r"C:\".to_string()])
@@ -444,6 +435,18 @@ mod tests {
         Ok(())
     }
 
+    fn default_settings(_install_root: &Path) -> Settings {
+        Settings::default()
+    }
+
+    fn ok_save_settings(_install_root: &Path, _settings: &Settings) -> Result<()> {
+        Ok(())
+    }
+
+    fn ok_create_shortcut(_app: &App) -> Result<()> {
+        Ok(())
+    }
+
     fn test_host() -> Host {
         Host {
             drives: one_drive,
@@ -456,6 +459,9 @@ mod tests {
             run_finish_actions: noop_finish,
             launch_mo2: noop_launch,
             flash_taskbar: noop_flash,
+            load_settings: default_settings,
+            save_settings: ok_save_settings,
+            create_shortcut: ok_create_shortcut,
         }
     }
 
@@ -612,7 +618,6 @@ mod tests {
         }
     }
 
-    // ---- per-file download progress mapping -------------------------------
 
     /// An aria2c summary record with an optional associated FILE path.
     fn progress_record(file: Option<&str>) -> Aria2FileProgress {

@@ -1,14 +1,5 @@
-//! Download orchestration for the needed assets.
-//!
-//! [`download_all`] is the whole download stage: it turns the gated asset list
-//! into files in `installer\downloads\` with one `aria2c.exe` invocation. The
-//! work is ordered so every failure is explicit:
-//!
-//! 1. **Create `downloads\`** idempotently.
-//! 2. **Skip already-correct files** whose SHA-256 matches (case-insensitive).
-//! 3. **One aria2c run** for the remainder, streaming progress.
-//! 4. **Our own SHA-256 pass** over every file fetched this run (the ground
-//!    truth).
+//! Download orchestration for the needed assets. One `aria2c.exe` run, followed
+//! by our own SHA-256 pass over every fetched file.
 
 use std::path::{Path, PathBuf};
 
@@ -256,6 +247,12 @@ pub fn download_all_with(
     if !remaining.is_empty() {
         let input_file = paths.downloads.join(INPUT_FILE_NAME);
         let log_file = paths.logs.join(ARIA2_LOG_NAME);
+        // aria2c appends to an existing --log file; start each run fresh.
+        match std::fs::remove_file(&log_file) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(io_error("remove stale aria2c log", &log_file, err)),
+        }
         let body = build_input_file(&remaining, &paths.downloads);
         std::fs::write(&input_file, body)
             .map_err(|source| io_error("write aria2c input file", &input_file, source))?;

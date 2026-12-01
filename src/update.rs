@@ -1,20 +1,6 @@
 //! Self-update: check for a newer GitHub release and hand off to the bundled
-//! `update.exe` helper.
-//!
-//! The check runs only from a canonical shipped install (post-relocation). When
-//! a strictly newer release tag exists, the installer copies
-//! `dependencies\update.exe` to a temp directory and spawns that copy, which
-//! waits for this process to exit (releasing the running exe's lock), downloads
-//! the release zip and its detached OpenPGP signature, verifies the signature
-//! against the shipped public key (`dependencies\public-key.asc`), extracts the
-//! zip over `<drive>:\Zona`, and
-//! relaunches the new installer with the original flags. The console window the
-//! helper opens is the "updating" UI — there is no in-app spinner.
-//!
-//! The version comparison lives here (the configured version against the
-//! release tag, both normalized by stripping a leading `v`); the download,
-//! verification, and extraction are delegated to `update.exe` so a ~5MB update
-//! needs no bundled HTTP or archive tooling in the GUI binary.
+//! `update.exe` helper. Version comparison lives here; download, verify, and
+//! extract are delegated to the helper.
 
 use std::cmp::Ordering;
 use std::ffi::OsString;
@@ -283,7 +269,7 @@ fn spawn_update(exe_dir: &Path, release: &Release, relaunch: &str) -> Result<()>
 ///
 /// Returns `true` when an update was handed off to the helper and the caller
 /// must exit immediately; `false` otherwise (no update, offline, or a failed
-/// hand-off — all of which let the installer continue normally).
+/// hand-off, all of which let the installer continue normally).
 pub fn maybe_self_update(
     exe_dir: &Path,
     debug: DebugOptions,

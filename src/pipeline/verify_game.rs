@@ -1,20 +1,6 @@
-//! `verify_game` step handler.
-//!
-//! The game must be run once before its settings are installed, because the game
-//! resets settings on first launch. The flow is user-driven:
-//!
-//! - resolves the game executable at `..\anomaly\bin\AnomalyDX11AVX.exe`;
-//! - emits [`ProgressEvent::VerifyGameReady`] and blocks on the [`VerifyControl`]
-//!   channel until the user clicks Start game;
-//! - launches the game under a kill-on-close Win32 job object and blocks until
-//!   every process in that job has exited;
-//! - emits [`ProgressEvent::VerifyGameFinished`] and blocks until the user
-//!   acknowledges with Continue.
-//!
-//! A non-zero game exit code is logged and treated as finished; only a spawn
-//! failure is fatal. Job-based waiting (not `child.wait()`) is required because
-//! the game is a launcher whose main process exits quickly while the real game
-//! continues as a grandchild.
+//! `verify_game` step handler. The game runs once before its settings install;
+//! the step waits for the user to start the game, then blocks until the game's
+//! job has exited.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -57,7 +43,7 @@ impl GameRunner for ProductionGameRunner {
 
         let job = JobHandle::new_kill_on_close()?;
 
-        // Spawn the game without capturing pipes — it is a Win32 GUI subsystem
+        // Spawn the game without capturing pipes; it is a Win32 GUI subsystem
         // application and does not write to stdout/stderr. Capturing them would
         // create inheritable handles that the launcher propagates to its children,
         // which can interfere with GUI startup on some titles.

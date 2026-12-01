@@ -1,9 +1,4 @@
-//! Screen 1: choice selection.
-//!
-//! This is a data-only renderer: it reads the [`ViewModel`] (the choice tree and
-//! the selected id set) and forwards clicks as [`Event`]s. The cascading
-//! semantics live in the core; the screen derives everything it draws from
-//! `view.selected` and emits only `ChoiceToggled` / `ConfirmChoices`.
+//! Screen 1: choice selection. Data-only renderer.
 
 use std::collections::HashSet;
 
@@ -14,6 +9,8 @@ use zona_installer::config::{ChoiceId, ChoiceNode};
 /// Test-only id for the Confirm button (can't collide with a choice id).
 #[cfg(test)]
 const CONFIRM_KEY: &str = "__confirm__";
+#[cfg(test)]
+const BACK_KEY: &str = "__back__";
 
 /// Renders the choice tree and pushes choice events into `events`.
 pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
@@ -35,6 +32,14 @@ pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
 
     ui.add_space(4.0);
     ui.separator();
+    // Back returns to the launcher, the hub the installer was reached from.
+    let back = ui.add_enabled(true, egui::Button::new("Back"));
+    #[cfg(test)]
+    record_rect(BACK_KEY, BACK_KEY, back.rect, back.enabled());
+    if back.clicked() {
+        events.push(Event::BackToLauncher);
+    }
+    ui.add_space(4.0);
     // Confirm is disabled until the selection is a complete root->leaf path.
     let confirm = ui.add_enabled(view.can_confirm, egui::Button::new("Confirm choices"));
     #[cfg(test)]
@@ -182,10 +187,10 @@ mod tests {
             downloads: Vec::new(),
             download_status: None,
             finish_actions: Vec::new(),
+            settings_open: false,
         }
     }
 
-    // ---- headless driving -------------------------------------------------
 
     fn input(events: Vec<egui::Event>) -> egui::RawInput {
         egui::RawInput {
@@ -233,7 +238,7 @@ mod tests {
         recorded()
             .into_iter()
             .map(|(_, path, _, _)| path)
-            .filter(|path| path != CONFIRM_KEY)
+            .filter(|path| path != CONFIRM_KEY && path != BACK_KEY)
             .collect()
     }
 

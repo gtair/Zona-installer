@@ -1,21 +1,6 @@
-//! Zona Installer self-update helper (`update.exe`).
-//!
-//! Replaces the old PowerShell `update.ps1`. It is a plain console binary with
-//! no GUI dependencies so it runs on Windows.
-//!
-//! The installer copies this binary to a temp directory and spawns the copy, so
-//! extracting the release zip over the install directory never tries to
-//! overwrite this running image.
-//!
-//! Invoked as:
-//!   update.exe -InstallerPid <pid> -Url <zip-url> -SigUrl <sig-url> \
-//!              -KeyFile <public-key.asc> -NotesFile <path> -Dest <zona-dir> \
-//!              -Relaunch "<flags>"
-//!
-//! It waits for the old installer to exit (releasing its exe lock), downloads
-//! the release zip and its detached OpenPGP signature, verifies the signature
-//! against the public key read from `-KeyFile`, extracts the zip over `-Dest`,
-//! verifies the new installer exists, and relaunches it with the stored flags.
+//! Self-update helper (`update.exe`). The installer copies it to a temp dir and
+//! spawns the copy so the running image is never overwritten; it then waits for
+//! the installer to exit, downloads, verifies, extracts, and relaunches.
 
 use std::env;
 use std::ffi::OsString;

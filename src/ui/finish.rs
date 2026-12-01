@@ -1,9 +1,4 @@
-//! Screen 4: finish.
-//!
-//! A data-only renderer: it reads the [`ViewModel`]'s completion message and the
-//! `view.finish_actions` checkboxes and forwards interactions as [`Event`]s. A
-//! checkbox toggle forwards [`Event::FinishAction`] and the Finish button
-//! forwards [`Event::Finish`]; the core records and runs the actions.
+//! Screen 4: finish. Data-only renderer.
 
 use eframe::egui;
 use zona_installer::app::{Event, FinishActionId, ViewModel};
@@ -137,10 +132,10 @@ mod tests {
             downloads: Vec::new(),
             download_status: None,
             finish_actions,
+            settings_open: false,
         }
     }
 
-    // ---- headless driving -------------------------------------------------
 
     #[test]
     fn action_label_names_each_post_install_action() {
@@ -220,7 +215,6 @@ mod tests {
         events
     }
 
-    // ---- headless render: painted text ------------------------------------
 
     /// One text run the real `draw` painted this frame.
     type Painted = (egui::Pos2, String);
@@ -264,7 +258,6 @@ mod tests {
         texts.iter().any(|(_, text)| text == label)
     }
 
-    // ---- tests ------------------------------------------------------------
 
     /// Renders the completion message, Finish button and two checkboxes.
     #[test]

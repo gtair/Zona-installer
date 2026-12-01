@@ -1,9 +1,5 @@
-//! Restart the install from scratch.
-//!
-//! A fatal install-stage failure offers a "Restart install from scratch" button;
-//! `app` routes that event to [`restart_install`]. Restarting is NOT a rollback:
-//! the whole `needed_steps` pipeline is re-run from step 1 with the progress bar
-//! reset, and already-extracted directories are left in place.
+//! Restart the install from scratch. Re-runs `needed_steps` from step 1 with the
+//! progress reset; not a rollback, already-extracted dirs are kept.
 
 use crate::error::Result;
 use crate::gating;
@@ -58,6 +54,7 @@ mod tests {
     use crate::error::{AppError, ErrorId};
     use crate::paths::RootMode;
     use crate::preflight::{PreflightOutcome, SpawnOutcome};
+    use crate::settings::Settings;
     use crate::win32::relocate::RelocateOutcome;
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
@@ -65,7 +62,6 @@ mod tests {
     use std::sync::Mutex;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    // ---- fixtures (hermetic: no real pipeline / fs beyond temp dirs) --------
 
     fn node(id: &str, children: Vec<ChoiceNode>) -> ChoiceNode {
         ChoiceNode {
@@ -181,6 +177,18 @@ mod tests {
         Ok(())
     }
 
+    fn default_settings(_install_root: &Path) -> Settings {
+        Settings::default()
+    }
+
+    fn ok_save_settings(_install_root: &Path, _settings: &Settings) -> Result<()> {
+        Ok(())
+    }
+
+    fn ok_create_shortcut(_app: &App) -> Result<()> {
+        Ok(())
+    }
+
     /// A host whose restart seam is the REAL [`restart_install`] under test and
     /// whose install seam is overridden per test (canned worker, no pipeline).
     fn test_host() -> Host {
@@ -195,6 +203,9 @@ mod tests {
             run_finish_actions: ok_finish,
             launch_mo2: noop_launch,
             flash_taskbar: noop_flash,
+            load_settings: default_settings,
+            save_settings: ok_save_settings,
+            create_shortcut: ok_create_shortcut,
         }
     }
 
@@ -348,7 +359,7 @@ mod tests {
         }
     }
 
-    /// The re-run does NOT delete or roll back already-extracted directories —
+    /// The re-run does NOT delete or roll back already-extracted directories;
     /// real temp dirs created by the "install" survive the restart.
     #[test]
     fn restart_leaves_already_extracted_dirs_in_place() {
@@ -405,7 +416,6 @@ mod tests {
         cleanup(&root);
     }
 
-    // ---- temp dirs --------------------------------------------------------
 
     fn unique_temp_dir(tag: &str) -> PathBuf {
         static COUNTER: AtomicU64 = AtomicU64::new(0);

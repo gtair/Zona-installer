@@ -1,15 +1,5 @@
-//! Install-step dispatch loop and the `create_dir` / `delete` / `template_fill`
-//! handlers.
-//!
-//! [`run_steps`] walks the gated step list in order and dispatches each step to
-//! its handler by `action`, emitting a [`ProgressEvent::StepStarted`] before and
-//! a [`ProgressEvent::StepDone`] after every step that succeeds; the long-running
-//! handlers emit live [`ProgressEvent::StepProgress`] events in between.
-//!
-//! Paths are resolved relative to the install root; `template_fill` also
-//! auto-injects `{{BASE_PATH}}`. `extract` is handled by [`extract::extract_step`],
-//! `verify_game` by [`verify_game::verify_game_step`], which blocks on the
-//! [`VerifyControl`] channel.
+//! Install-step dispatch loop plus the `create_dir`, `delete`, and
+//! `template_fill` handlers.
 
 pub mod download;
 pub mod extract;
@@ -59,7 +49,7 @@ pub enum ProgressEvent {
     VerifyGameFinished,
     /// Cosmetic progress for one file the download stage is fetching.
     ///
-    /// Keyed by `file` — the local filename. `done` / `total` are aria2c's
+    /// Keyed by `file`, the local filename. `done` / `total` are aria2c's
     /// cosmetic `2.3MiB`-style strings and `pct` is its reported percentage when
     /// present. A record with no associated file name yields no event.
     DownloadProgress {

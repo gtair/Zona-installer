@@ -1,11 +1,5 @@
-//! Install-root resolution and derived paths.
-//!
-//! Paths are relative to the running binary's directory: the shipped install
-//! root is `<drive>:\Zona\installer`, so `downloads/...` lands inside it while
-//! `../anomaly` / `../mo2` resolve to `<drive>:\Zona\anomaly` / `<drive>:\Zona\mo2`.
-//!
-//! In debug builds the `ZONA_INSTALLER_DEV_ROOT` env var overrides the root;
-//! under that override relocation is disabled ([`RootMode::relocation_disabled`]).
+//! Install-root resolution and derived paths. In debug builds
+//! `ZONA_INSTALLER_DEV_ROOT` overrides the root and disables relocation.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -93,6 +87,8 @@ pub struct ResolvedPaths {
     pub deps: PathBuf,
     /// `installer\dependencies\config.yaml`.
     pub config: PathBuf,
+    /// `installer\dependencies\settings.yaml`.
+    pub settings: PathBuf,
     /// `<Zona>\anomaly` (`../anomaly`).
     pub anomaly: PathBuf,
     /// `<Zona>\mo2` (`../mo2`).
@@ -107,6 +103,7 @@ pub fn resolved_paths(install_root: &Path) -> ResolvedPaths {
         tmp: resolve(install_root, ".tmp"),
         deps: resolve(install_root, "dependencies"),
         config: resolve(install_root, "dependencies/config.yaml"),
+        settings: resolve(install_root, "dependencies/settings.yaml"),
         anomaly: resolve(install_root, "../anomaly"),
         mo2: resolve(install_root, "../mo2"),
     }
@@ -196,6 +193,10 @@ mod tests {
         assert_eq!(
             paths.config,
             PathBuf::from(r"C:\Zona\installer\dependencies\config.yaml")
+        );
+        assert_eq!(
+            paths.settings,
+            PathBuf::from(r"C:\Zona\installer\dependencies\settings.yaml")
         );
         assert_eq!(
             paths.downloads,

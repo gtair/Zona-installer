@@ -1,9 +1,4 @@
 //! Win32 named-mutex single-instance gate.
-//!
-//! A single named mutex enforces one installer instance per logon session. The
-//! gate is the *existence* of the named object, not its ownership state:
-//! `CreateMutexW` is called unowned, and a repeated create for the same name is
-//! reported by `GetLastError` as `ERROR_ALREADY_EXISTS`.
 
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
 use windows_sys::Win32::System::Threading::CreateMutexW;

@@ -1,8 +1,5 @@
-//! Zona Installer library crate.
-//!
-//! All installer logic lives here; the companion binary (`src/main.rs`) is a
-//! thin GUI shell that renders state and forwards events. No GUI-toolkit type
-//! appears in this crate.
+//! Zona Installer library crate. The companion binary (`src/main.rs`) is a thin
+//! GUI shell.
 
 pub mod app;
 pub mod config;
@@ -15,6 +12,7 @@ pub mod paths;
 pub mod pipeline;
 pub mod preflight;
 pub mod run;
+pub mod settings;
 pub mod template;
 pub mod toolout;
 pub mod update;

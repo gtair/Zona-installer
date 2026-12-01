@@ -1,14 +1,5 @@
 //! Startup pre-flight: single-instance gate, root/dependency checks, and the
 //! relocation decision.
-//!
-//! [`run`] acquires the single-instance mutex, detects the root mode, verifies
-//! the bundled `aria2c.exe` / `7za.exe` exist, and computes whether the binary
-//! still has to be relocated to `<drive>:\Zona\installer`.
-//!
-//! Under the debug root override relocation and the self-delete trick are
-//! disabled. The self-delete trick hands the OLD installer folder to the
-//! relocated copy as a `/delete <path>` command-line argument, which is
-//! lexically normalized ([`normalize_delete_argument`]) before use.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -18,7 +9,6 @@ use crate::error::{AppError, ErrorId, Result};
 use crate::paths::{self, RootMode};
 use crate::update;
 use crate::win32::relocate::{self, SelfDeleteCommand};
-use crate::win32::shortcut::{self, ShortcutTarget};
 use crate::win32::single_instance::{self, AcquireOutcome, SingleInstance};
 
 /// The result of [`run`].
@@ -202,11 +192,6 @@ fn run_with<I: IntoIterator<Item = OsString>>(
     );
     log_hand_off_outcome(&outcome);
     let outcome = preflight_checks(exe_dir, mode)?;
-    // Running from its canonical home: ensure the desktop shortcut the user
-    // needs to relaunch the installer after the original copy is deleted.
-    if !outcome.needs_relocation {
-        ensure_desktop_shortcut(exe_dir);
-    }
     Ok(outcome)
 }
 
@@ -275,46 +260,6 @@ fn preflight_checks(exe_dir: &Path, mode: RootMode) -> Result<PreflightOutcome> 
         // this default is only ever observed through the test-only entry points.
         debug: DebugOptions::default(),
     })
-}
-
-/// The desktop shortcut's base name (no `.lnk` extension).
-const INSTALLER_SHORTCUT_NAME: &str = "Zona Installer";
-
-/// The icon shipped in `dependencies\`, reused for the installer shortcut when
-/// present.
-const INSTALLER_ICON_FILE: &str = "icon.ico";
-
-/// Ensures a desktop shortcut to the installer exists when it starts from its
-/// canonical `<drive>:\Zona\installer` home (best effort).
-///
-/// The original copy (e.g. `Downloads\installer`) is deleted after relocation,
-/// so the desktop shortcut is how the user relaunches the installer afterwards.
-/// The shortcut points at the running executable and reuses the shipped
-/// `icon.ico` when present. Idempotent: every canonical start refreshes the
-/// same `.lnk`. A failure is logged and swallowed — a missing shortcut must
-/// never stop an otherwise-healthy start.
-fn ensure_desktop_shortcut(exe_dir: &Path) {
-    let exe = match std::env::current_exe() {
-        Ok(exe) => exe,
-        Err(error) => {
-            log::warn!(target: "preflight:shortcut", "no running exe path: {error}");
-            return;
-        }
-    };
-    let icon = exe_dir.join("dependencies").join(INSTALLER_ICON_FILE);
-    let icon = icon.is_file().then_some(icon.as_path());
-    let target = ShortcutTarget::new(&exe);
-    match shortcut::create_shortcut(&target, INSTALLER_SHORTCUT_NAME, icon) {
-        Ok(path) => log::info!(
-            target: "preflight:shortcut",
-            "created desktop shortcut {}",
-            path.display()
-        ),
-        Err(error) => log::warn!(
-            target: "preflight:shortcut",
-            "could not create desktop shortcut: {error}"
-        ),
-    }
 }
 
 /// Whether the binary still has to be relocated to `<drive>:\Zona\installer`.
@@ -433,8 +378,7 @@ impl RetryPolicy {
 
 /// The outcome of the receiving half of the self-delete hand-off.
 ///
-/// The app does not consume this value — [`run`] only needs the log line — but it
-/// exists so the "did it delete?" decision is explicit and honestly logged.
+/// The app only logs this value; it exists so the delete decision is explicit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandOffOutcome {
     /// No `/delete <path>` argument: a normal start, nothing to hand off.
@@ -1073,7 +1017,6 @@ mod tests {
         assert!(matches!(error, AppError::Io { .. }));
     }
 
-    // ---- receiving half --------------------------------------------------
 
     /// A transient (locked) delete failure, i.e. one that is safe to retry.
     fn transient_error() -> AppError {

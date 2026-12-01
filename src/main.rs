@@ -1,7 +1,5 @@
-//! Thin `eframe`/`egui` shell for the Zona Installer.
-//!
-//! This binary only renders the library's plain-data [`ViewModel`] and forwards
-//! [`Event`]s to [`App::handle`]; it contains no business logic.
+//! Thin `eframe`/`egui` shell that renders the library's `ViewModel` and
+//! forwards events to `App::handle`.
 
 // Release builds must not flash a console; debug builds keep the terminal.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -14,6 +12,7 @@ use std::sync::Arc;
 use eframe::egui;
 use zona_installer::app::{App, Event, Phase, ViewModel};
 use zona_installer::error::AppError;
+use zona_installer::win32::messagebox;
 
 /// The GUI shell state: a running core, or the error that prevented startup.
 enum Shell {
@@ -23,8 +22,8 @@ enum Shell {
     StartupFailed(AppError),
 }
 
-/// The contents of the fatal support popup, owned so it can be rendered without
-/// borrowing the core.
+/// The contents of the fatal dialog, owned so it can be shown without borrowing
+/// the core.
 struct FatalView {
     message: String,
     error_id: String,
@@ -35,6 +34,7 @@ struct FatalView {
 /// The `eframe` application: holds the core and forwards events to it.
 struct ZonaInstallerApp {
     shell: Shell,
+    fatal_shown: bool,
 }
 
 impl eframe::App for ZonaInstallerApp {
@@ -76,12 +76,8 @@ impl eframe::App for ZonaInstallerApp {
             }
         }
 
-        if let Some(fatal) = &fatal {
-            egui::Window::new("Something went wrong")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .show(ctx, |ui| draw_fatal(ui, fatal, &mut events));
+        if let Some(fatal) = fatal {
+            self.show_fatal_once(fatal, &mut events);
         }
 
         // Forward the user's events to the core; errors are already recorded as
@@ -106,7 +102,12 @@ fn draw_screen(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
         Phase::Installing | Phase::VerifyGame => ui::install::draw(ui, view, events),
         Phase::Finished => ui::finish::draw(ui, view, events),
         // Launcher: the three-option window shown at a canonical start.
-        Phase::Launcher { .. } => ui::launcher::draw(ui, view, events),
+        Phase::Launcher { .. } => {
+            ui::launcher::draw(ui, view, events);
+            if view.settings_open {
+                ui::settings::draw(ui.ctx(), view, events);
+            }
+        }
         // Relocation: the drive picker and the "Zona already exists" prompt.
         Phase::Relocation { .. } | Phase::RelocationTargetExists { .. } => {
             ui::relocation::draw(ui, view, events);
@@ -115,26 +116,32 @@ fn draw_screen(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
         Phase::Preflight => {
             ui.label("Preparing the installer...");
         }
-        // The fatal state is rendered as the support popup (see `update`).
+        // The fatal state shows a native message box (see `show_fatal_once`).
         Phase::Fatal(_) => {}
     }
 }
 
-/// Renders the fatal support popup body: message, stable error id, log path
-/// (when one exists) and the restart button for restartable failures.
-fn draw_fatal(ui: &mut egui::Ui, fatal: &FatalView, events: &mut Vec<Event>) {
-    ui.heading("Installation failed");
-    ui.label("An unexpected error occurred. Please contact support.");
-    ui.add_space(8.0);
-    ui.label(&fatal.message);
-    ui.label(format!("Error id: {}", fatal.error_id));
-    if let Some(path) = &fatal.log_path {
-        ui.label(format!("Log: {}", path.display()));
-    }
-    if fatal.restartable {
-        ui.add_space(8.0);
-        if ui.button("Restart install from scratch").clicked() {
+/// Shows the native fatal dialog once per fatal state; a Retry answer queues a
+/// restart and re-arms the dialog for any later failure.
+impl ZonaInstallerApp {
+    fn show_fatal_once(&mut self, fatal: FatalView, events: &mut Vec<Event>) {
+        if self.fatal_shown {
+            return;
+        }
+        self.fatal_shown = true;
+
+        let mut message = fatal.message;
+        message.push_str("\nError id: ");
+        message.push_str(&fatal.error_id);
+        if let Some(path) = &fatal.log_path {
+            message.push_str("\nLog: ");
+            message.push_str(&path.display().to_string());
+        }
+
+        let retry = messagebox::show_error("Zona Installer", &message, fatal.restartable);
+        if retry {
             events.push(Event::RestartInstall);
+            self.fatal_shown = false;
         }
     }
 }
@@ -227,7 +234,10 @@ fn run() -> eframe::Result {
                 }
                 Err(error) => Shell::StartupFailed(error),
             };
-            Ok(Box::new(ZonaInstallerApp { shell }))
+            Ok(Box::new(ZonaInstallerApp {
+                shell,
+                fatal_shown: false,
+            }))
         }),
     )
 }
@@ -256,10 +266,10 @@ mod tests {
             downloads: Vec::new(),
             download_status: None,
             finish_actions: Vec::new(),
+            settings_open: false,
         }
     }
 
-    // ---- headless render -------------------------------------------------
 
     fn input() -> egui::RawInput {
         egui::RawInput {

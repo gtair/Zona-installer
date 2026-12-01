@@ -1,19 +1,5 @@
-//! Hand-rolled logger: one timestamped file per run, aligned columns, console
-//! at DEBUG when enabled.
-//!
-//! [`init_logger`] creates a per-run `logs\log_YYYY-MM-DD_HH-MM-SS.log` file and
-//! installs a global [`log::Log`] sink. Each record is rendered as
-//!
-//! ```text
-//! HH:MM:SS.mmm [LEVEL   ] source - message
-//! ```
-//!
-//! and mirrored to the file and console under independent filters: the file is
-//! INFO (or DEBUG when `log_debug`); the console is DEBUG only when
-//! `debug_console`. Dropping the [`LogHandle`] flushes and closes the file.
-//!
-//! Timestamps are UTC civil time; the formatting is split from the single clock
-//! read ([`now_civil`]) so it is unit-testable.
+//! Hand-rolled logger: one timestamped file per run plus an optional console
+//! mirror. Timestamps are UTC civil time.
 
 use std::fs::OpenOptions;
 use std::io::Write;

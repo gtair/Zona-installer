@@ -1,7 +1,4 @@
 //! Win32 console allocation for the `debug_console` option.
-//!
-//! `show_console` is idempotent: if the process already owns a console,
-//! `AllocConsole` fails with `ERROR_ACCESS_DENIED`, which is treated as success.
 
 use windows_sys::Win32::Foundation::{GetLastError, ERROR_ACCESS_DENIED};
 use windows_sys::Win32::System::Console::AllocConsole;

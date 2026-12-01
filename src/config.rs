@@ -1,10 +1,4 @@
-//! Config model + `config.yaml` parsing and validation.
-//!
-//! The runtime config lives at `dependencies\config.yaml`, deserialized with
-//! `serde_yaml` and validated: every `action` must be one the pipeline knows, and
-//! an `extract` step must carry a `file`. Gating selectors accept a single id or
-//! a list of ids. No gating logic lives here: this module only models and
-//! validates the file.
+//! `config.yaml` model, parsing, and validation. No gating logic lives here.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -730,7 +724,6 @@ steps:
         );
     }
 
-    // ---- validation (reject at load) --------------------------------------
 
     const GOOD_SHA: &str = "bd16cf6f22475d99d47b5dc14a25923445aa3a8fd68909da9e9414e75fcb9661";
 

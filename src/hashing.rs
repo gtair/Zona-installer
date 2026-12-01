@@ -1,8 +1,4 @@
-//! SHA-256 hashing of downloaded assets.
-//!
-//! Files are hashed here independently of aria2c's checksum pass, and compared
-//! case-insensitively (config values are mixed case). Files are streamed in
-//! [`READ_CHUNK`]-sized chunks so they never need to fit in memory.
+//! SHA-256 hashing of downloaded assets, streamed in chunks.
 
 use std::fs::File;
 use std::io::Read;

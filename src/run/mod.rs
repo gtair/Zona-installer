@@ -1,9 +1,5 @@
-//! Process runner core.
-//!
-//! [`ChildRunner`] is the seam every orchestration decision is written against:
-//! unit tests substitute a fake returning a canned [`ChildOutput`], while
-//! [`RealRunner`] spawns a child process, optionally assigns it to a job object,
-//! streams both pipes into one callback, and waits for the exit code.
+//! Process runner. `ChildRunner` is the seam tests fake; `RealRunner` spawns a
+//! child, streams both pipes, and waits for the exit code.
 
 pub mod aria2;
 pub mod sevenzip;
@@ -137,6 +133,8 @@ pub fn run_tool(
             context: context.to_string(),
             exit_code: Some(output.exit_code),
             log_path,
+            reason: None,
+            failing_files: Vec::new(),
         })
     }
 }
@@ -272,6 +270,7 @@ mod tests {
                 context,
                 exit_code,
                 log_path,
+                ..
             }) => {
                 assert_eq!(tool, "7za.exe");
                 assert_eq!(context, "extract archive");

@@ -1,12 +1,5 @@
-//! 7z extract command construction + progress streaming.
-//!
-//! Every archive is extracted through the bundled `7za.exe`. [`extract_args`]
-//! builds the argument list; [`extract`] runs the binary through the
-//! [`ChildRunner`] seam, streams the progress stream to the pure parser
-//! ([`crate::toolout::sevenzip`]), and decides success.
-//!
-//! Success is `exit code 0` **and** the `Everything is Ok` marker in stdout;
-//! progress is purely cosmetic.
+//! 7z extract command construction and progress streaming. Success is exit code
+//! 0 plus the `Everything is Ok` marker in stdout.
 
 use std::path::Path;
 use std::process::Command;
@@ -116,6 +109,8 @@ pub fn extract(
             context: "extract archive (stdout did not report 'Everything is Ok')".to_string(),
             exit_code: Some(exit_code),
             log_path: None,
+            reason: None,
+            failing_files: Vec::new(),
         })
     }
 }

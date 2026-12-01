@@ -1,9 +1,5 @@
-//! Pure parser for the stdout of the bundled `aria2c.exe`.
-//!
-//! aria2c writes progress in-place: each `--summary-interval` tick prints a
-//! `[#<gid> <done>/<total>(<pct>%) CN:<n> DL:<rate> ETA:<eta>]` summary record,
-//! followed by a `FILE: <path>` line. Results are mapped back to assets by
-//! `path/URI`, never by GID (aria2c truncates it in its output).
+//! Parser for the bundled `aria2c.exe` stdout. Results are mapped back to
+//! assets by `path/URI`, never GID.
 
 use std::path::PathBuf;
 
@@ -46,7 +42,7 @@ pub struct DownloadResultRow {
     pub gid: String,
     /// The `stat` column, e.g. `OK` or `ERR`.
     pub status: String,
-    /// The `path/URI` column — the key results are mapped back to assets by.
+    /// The `path/URI` column; key results are mapped back to assets by this.
     pub path: String,
 }
 
@@ -62,7 +58,7 @@ pub fn parse_summary_line(line: &[u8]) -> Option<Aria2FileProgress> {
     let mut tokens = text.split_whitespace();
     let gid = tokens.next()?.to_string();
 
-    // `<done>/<total>(<pct>%)` — pct is optional.
+    // `<done>/<total>(<pct>%)`; pct is optional.
     let size = tokens.next()?;
     let (done, rest) = size.split_once('/')?;
     let (total, pct) = match rest.split_once('(') {

@@ -1,20 +1,5 @@
-//! Win32 relocation and the self-delete trick.
-//!
-//! When the binary is not yet at `<drive>:\Zona\installer`, the pre-flight flow
-//! asks the user for a drive and relocates. Only the installer binary and the
-//! `dependencies\` folder move; `downloads\` and everything else stay behind. If
-//! `<drive>:\Zona\installer` already exists the move does not happen: [`relocate`]
-//! reports [`RelocateOutcome::TargetExists`] and the app core decides
-//! delete-or-cancel. Only the installer folder is ever deleted, so sibling game
-//! folders (`mo2\`, `anomaly\`) under `<drive>:\Zona` are left untouched.
-//!
-//! Windows cannot delete the folder a running executable was started from, so
-//! the old process spawns the new (relocated) copy with a `/delete <old-dir>`
-//! argument and exits; the new copy deletes the old folder. [`delete_old_folder`]
-//! validates its `/delete` argument before deleting anything.
-//!
-//! Relocation never runs under the debug root override ([`relocate`] returns
-//! [`RelocateOutcome::Disabled`]).
+//! Win32 relocation and the self-delete trick. The old process spawns the new
+//! copy with a `/delete <old-dir>` argument to remove the folder it ran from.
 
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::OsStrExt;
@@ -341,8 +326,8 @@ fn resolves_to_same_folder(a: &Path, b: &Path) -> bool {
 /// Whether `path` begins with a local drive-letter prefix (`C:`) (pure).
 ///
 /// Only `Prefix::Disk` is accepted, so UNC (`\\server\share\...`), verbatim
-/// (`\\?\C:\...`) and device (`\\.\C:\...`) forms — including the local
-/// admin-share aliases that spell the same folder as `\\127.0.0.1\C$\...` —
+/// (`\\?\C:\...`) and device (`\\.\C:\...`) forms, including the local
+/// admin-share aliases that spell the same folder as `\\127.0.0.1\C$\...`,
 /// are refused. No filesystem access is made.
 fn is_local_drive_letter_path(path: &Path) -> bool {
     matches!(
@@ -384,7 +369,7 @@ fn copy_file(src: &Path, dst: &Path) -> Result<()> {
 ///
 /// Files are moved with `MoveFileExW(MOVEFILE_COPY_ALLOWED)` so the move also
 /// works across volumes (a plain rename fails with `ERROR_NOT_SAME_DEVICE` when
-/// the chosen drive differs from the source drive — the normal relocation case).
+/// the chosen drive differs from the source drive, the normal relocation case).
 fn move_path(src: &Path, dst: &Path) -> Result<()> {
     let metadata = std::fs::metadata(src).map_err(|source| io_error("stat source", src, source))?;
     if metadata.is_dir() {
@@ -748,8 +733,8 @@ mod tests {
         assert!(delete_old_folder(&exe_dir).is_err());
     }
 
-    /// A `\\?\`-verbatim spelling of `path` — the form `fs::canonicalize` returns
-    /// on Windows — built from the raw `OsStr` so no lossy conversion is involved.
+    /// A `\\?\`-verbatim spelling of `path` (the form `fs::canonicalize` returns
+    /// on Windows), built from the raw `OsStr` so no lossy conversion is involved.
     fn verbatim(path: &Path) -> PathBuf {
         let mut spelling = OsString::from(r"\\?\");
         spelling.push(path.as_os_str());

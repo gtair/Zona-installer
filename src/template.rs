@@ -1,9 +1,4 @@
-//! Pure `{{KEY}}` template substitution.
-//!
-//! [`fill_template`] replaces placeholders whose key is in `replacements`, and
-//! auto-injects `{{BASE_PATH}}` (the Zona directory with backslashes doubled,
-//! `C:\Zona` -> `C:\\Zona`, as ModOrganizer `.ini` files expect). Everything
-//! else is left exactly as written.
+//! Pure `{{KEY}}` template substitution, with `{{BASE_PATH}}` auto-injected.
 
 use std::collections::BTreeMap;
 

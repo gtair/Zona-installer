@@ -1,15 +1,4 @@
-//! Screen 3: install progress.
-//!
-//! A data-only renderer: it reads the [`ViewModel`] and draws the overall
-//! install bar, the `Step [i]:` info line and a context-dependent button. Which
-//! button is drawn is decided by the view model:
-//!
-//! * `install_can_start`: a **Continue** button that starts the pipeline
-//!   ([`Event::BeginInstall`]).
-//! * `verify_game` is `Some`: the verify-game message plus a **Start game**
-//!   button, a disabled **Continue**, or an enabled **Continue**, depending on
-//!   [`VerifyGameStage`].
-//! * otherwise: no button.
+//! Screen 3: install progress. Data-only renderer.
 
 use eframe::egui;
 use zona_installer::app::{Event, InstallProgress, VerifyGameStage, ViewModel};
@@ -200,6 +189,7 @@ mod tests {
             downloads: Vec::new(),
             download_status: None,
             finish_actions: Vec::new(),
+            settings_open: false,
         }
     }
 
@@ -213,7 +203,6 @@ mod tests {
         view
     }
 
-    // ---- pure helpers -----------------------------------------------------
 
     #[test]
     fn step_line_is_one_based_and_names_the_running_step() {
@@ -258,7 +247,6 @@ mod tests {
         assert_eq!(bar_text(&install(0, 7, None)), "0/7");
     }
 
-    // ---- headless driving -------------------------------------------------
 
     fn input(events: Vec<egui::Event>) -> egui::RawInput {
         egui::RawInput {
@@ -342,7 +330,6 @@ mod tests {
         events
     }
 
-    // ---- headless render: painted text ------------------------------------
 
     /// One text run the real `draw` painted this frame.
     type Painted = (egui::Pos2, String);
@@ -386,7 +373,6 @@ mod tests {
         texts.iter().any(|(_, text)| text == label)
     }
 
-    // ---- tests ------------------------------------------------------------
 
     /// A fixture shows the overall bar and the `Step [i]:` info line.
     #[test]

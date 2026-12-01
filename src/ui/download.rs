@@ -1,12 +1,5 @@
-//! Screen 2: download progress.
-//!
-//! A data-only renderer: it reads the [`ViewModel`] and draws the scrollable
-//! per-file list. Consecutive parts of a split archive (`.001`, `.002`, ...) are
-//! drawn as one row with an indented sub-line per part.
-//!
-//! A row's bar is a real fraction from `progress.pct` with a `done / total`
-//! caption; while `progress` is `None` the bar is indeterminate. A split archive's
-//! overall bar is the mean of its parts' percentages.
+//! Screen 2: download progress. Data-only renderer. Consecutive parts of a
+//! split archive draw as one row.
 
 use eframe::egui;
 use zona_installer::app::{DownloadRow, DownloadStatus, Event, ViewModel};
@@ -383,10 +376,10 @@ mod tests {
             downloads,
             download_status: None,
             finish_actions: Vec::new(),
+            settings_open: false,
         }
     }
 
-    // ---- pure grouping ----------------------------------------------------
 
     #[test]
     fn part_stem_recognizes_split_archive_parts_only() {
@@ -442,7 +435,6 @@ mod tests {
         assert_eq!(groups[1], Group::Single(&rows[1]));
     }
 
-    // ---- headless render --------------------------------------------------
 
     /// One text run the real `draw` painted this frame, with its top-left
     /// position (used to tell a row header from an indented sub-line).
@@ -560,7 +552,6 @@ mod tests {
         }
     }
 
-    // ---- bar math and per-file bars ---------------------------------------
 
     /// The pure `fraction` / `group_fraction` helpers are the bar math: a
     /// per-file fraction, a multipart mean, and `None` when no honest value

@@ -1,28 +1,7 @@
-//! Core application state machine: `Phase`, `ViewModel`, `Event` and `App`.
+//! Core application state machine: `Phase`, `ViewModel`, `Event`, and `App`.
 //!
-//! This module owns the *state machine* only. It renders no pixels and does no
-//! GUI work; `main.rs` forwards [`Event`]s to [`App::handle`] and renders the
-//! plain-data [`ViewModel`] that [`App::view_model`] returns. No `egui`/`eframe`
-//! type appears here or anywhere in the library crate.
-//!
-//! # The flow
-//!
-//! The startup flow is modelled as a [`Phase`] machine:
-//!
-//! `Preflight -> Relocation { drives } / Launcher -> Choices -> Downloading ->
-//! Installing -> VerifyGame -> Finished / Fatal`
-//!
-//! Every error returned by [`App::handle`] is also recorded in [`Phase::Fatal`],
-//! so the GUI can always render the support popup from the view model alone.
-//!
-//! # Side effects behind an injectable seam
-//!
-//! The transition logic is kept pure/separated from the filesystem, Win32 and
-//! child-process calls through [`Host`]: a bundle of function pointers for the
-//! side effects the state machine needs (drive enumeration, config load,
-//! relocation, and the worker/action dispatches). [`App::new`] wires
-//! [`Host::production`]; tests build an [`App`] with [`App::bootstrap`] and a
-//! fake host.
+//! Side effects (filesystem, Win32, child processes) live behind the injectable
+//! `Host` seam so the transitions stay pure and testable.
 
 pub mod restart;
 pub mod run;
@@ -40,8 +19,10 @@ use crate::paths::{self, RootMode};
 pub use crate::pipeline::DownloadStatus;
 use crate::pipeline::{ProgressEvent, VerifyCommand};
 use crate::preflight::{self, PreflightOutcome, SpawnOutcome};
+use crate::settings::Settings;
 use crate::win32::drives;
 use crate::win32::relocate::{self, RelocateOutcome};
+use crate::win32::shortcut::{self, ShortcutTarget};
 use crate::win32::taskbar;
 
 /// One of the optional post-install actions on the finish screen.
@@ -245,6 +226,8 @@ pub struct ViewModel {
     pub download_status: Option<String>,
     /// The finish-screen actions and their checkbox state (Screen 4).
     pub finish_actions: Vec<FinishAction>,
+    /// Whether the settings window is open over the launcher.
+    pub settings_open: bool,
 }
 
 impl ViewModel {
@@ -261,6 +244,7 @@ impl ViewModel {
             downloads: Vec::new(),
             download_status: None,
             finish_actions: Vec::new(),
+            settings_open: false,
         }
     }
 }
@@ -268,6 +252,8 @@ impl ViewModel {
 /// A user/GUI action forwarded to [`App::handle`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
+    /// The user asked to return to the launcher.
+    BackToLauncher,
     /// A choice node was toggled on/off (Screen 1).
     ChoiceToggled {
         /// The node id.
@@ -275,6 +261,8 @@ pub enum Event {
         /// Whether it is now selected.
         on: bool,
     },
+    /// The user closed the settings window.
+    CloseSettings,
     /// The user confirmed the choices (Screen 1 -> download).
     ConfirmChoices,
     /// The user started the install pipeline (Screen 3).
@@ -285,6 +273,8 @@ pub enum Event {
     /// game closed). The Screen-3 Continue click before the pipeline starts is
     /// [`Event::BeginInstall`], not this event.
     Continue,
+    /// The user asked to create a desktop shortcut.
+    CreateShortcut,
     /// The user picked a relocation drive (Screen pre-flight).
     DriveChosen {
         /// A `C:\`-style root.
@@ -309,6 +299,8 @@ pub enum Event {
         /// The new checkbox state.
         on: bool,
     },
+    /// The user opened the settings window from the launcher.
+    OpenSettings,
     /// The user asked to restart the install from scratch.
     RestartInstall,
     /// The user pressed Finish (Screen 4).
@@ -346,6 +338,12 @@ pub(crate) struct Host {
     pub(crate) launch_mo2: fn(&Path, &Path, bool) -> Result<()>,
     /// Requests a taskbar flash because the installer now needs user input.
     pub(crate) flash_taskbar: fn() -> Result<()>,
+    /// Loads `dependencies\settings.yaml` under an install root.
+    pub(crate) load_settings: fn(&Path) -> Settings,
+    /// Saves `dependencies\settings.yaml` under an install root.
+    pub(crate) save_settings: fn(&Path, &Settings) -> Result<()>,
+    /// Creates the desktop shortcut for the installer.
+    pub(crate) create_shortcut: fn(&App) -> Result<()>,
 }
 
 impl Host {
@@ -363,6 +361,9 @@ impl Host {
             run_finish_actions: production_finish_actions,
             launch_mo2: finish::launch_mo2,
             flash_taskbar: taskbar::flash_own_window,
+            load_settings: load_settings_from_root,
+            save_settings: save_settings_to_root,
+            create_shortcut: production_create_shortcut,
         }
     }
 }
@@ -410,6 +411,12 @@ pub struct App {
     hand_off_done: bool,
     /// Whether the launcher launched MO2/the game; the installer then closes.
     launcher_done: bool,
+    /// The persisted installer-local settings.
+    settings: Settings,
+    /// Whether the settings window is open.
+    settings_open: bool,
+    /// Whether this run reached the launcher at least once.
+    came_from_launcher: bool,
 }
 
 impl App {
@@ -447,6 +454,9 @@ impl App {
             finish_done: false,
             hand_off_done: false,
             launcher_done: false,
+            settings: Settings::default(),
+            settings_open: false,
+            came_from_launcher: false,
         };
         if outcome.needs_relocation {
             let drives = (app.host.drives)()?;
@@ -610,6 +620,19 @@ impl App {
             Event::LaunchInstaller => self.enter_choices(),
             Event::LaunchMo2 => self.launch_mo2(false),
             Event::LaunchZona => self.launch_mo2(true),
+            Event::OpenSettings => {
+                self.open_settings();
+                Ok(())
+            }
+            Event::CloseSettings => {
+                self.close_settings();
+                Ok(())
+            }
+            Event::CreateShortcut => self.create_shortcut(),
+            Event::BackToLauncher => {
+                self.back_to_launcher();
+                Ok(())
+            }
             Event::FinishAction { action, on } => {
                 self.set_finish_action(action, on);
                 Ok(())
@@ -667,6 +690,21 @@ impl App {
     /// `..\mo2\ModOrganizer.exe` exist?"; the two launch options are disabled
     /// when it is false.
     fn enter_launcher(&mut self) {
+        self.came_from_launcher = true;
+        self.settings_open = false;
+        self.view.settings_open = false;
+        self.settings = (self.host.load_settings)(&self.install_root);
+        if !self.settings.desktop_shortcut_created {
+            match (self.host.create_shortcut)(self) {
+                Ok(()) => {
+                    self.settings.desktop_shortcut_created = true;
+                    if let Err(e) = (self.host.save_settings)(&self.install_root, &self.settings) {
+                        log::warn!(target: "app:settings", "save settings failed: {e}");
+                    }
+                }
+                Err(e) => log::warn!(target: "app:settings", "create shortcut failed: {e}"),
+            }
+        }
         let paths = paths::resolved_paths(&self.install_root);
         let game_exe = paths.mo2.join(finish::GAME_EXE_FILE);
         let game_present = game_exe.is_file();
@@ -676,6 +714,39 @@ impl App {
             game_exe.display(),
         );
         self.view.phase = Phase::Launcher { game_present };
+    }
+
+    /// `OpenSettings`: opens the settings window over the launcher.
+    fn open_settings(&mut self) {
+        if !matches!(&self.view.phase, Phase::Launcher { .. }) {
+            return;
+        }
+        self.settings_open = true;
+        self.view.settings_open = true;
+    }
+
+    /// `CloseSettings`: closes the settings window.
+    fn close_settings(&mut self) {
+        self.settings_open = false;
+        self.view.settings_open = false;
+    }
+
+    /// `CreateShortcut`: creates the desktop shortcut from the settings window.
+    fn create_shortcut(&mut self) -> Result<()> {
+        if !self.settings_open {
+            return Ok(());
+        }
+        (self.host.create_shortcut)(self)?;
+        self.settings.desktop_shortcut_created = true;
+        if let Err(e) = (self.host.save_settings)(&self.install_root, &self.settings) {
+            log::warn!(target: "app:settings", "save settings failed: {e}");
+        }
+        Ok(())
+    }
+
+    /// `BackToLauncher`: returns to the launcher from the choice screen.
+    fn back_to_launcher(&mut self) {
+        self.enter_launcher();
     }
 
     /// `ChoiceToggled`: cascading pick-to-set update.
@@ -978,6 +1049,9 @@ impl App {
                         drives: self.drives.clone(),
                     };
                 }
+            }
+            _ if self.came_from_launcher && self.config.is_some() => {
+                self.enter_launcher();
             }
             _ if self.config.is_some() => {
                 self.view.phase = Phase::Choices;
@@ -1315,6 +1389,30 @@ fn production_finish_actions(app: &App) -> Result<()> {
     finish::run_actions(&paths, &enabled)
 }
 
+/// Production `load_settings`: loads `dependencies\settings.yaml`.
+fn load_settings_from_root(install_root: &Path) -> Settings {
+    crate::settings::load(&paths::resolved_paths(install_root).settings)
+}
+
+/// Production `save_settings`: writes `dependencies\settings.yaml`.
+fn save_settings_to_root(install_root: &Path, settings: &Settings) -> Result<()> {
+    crate::settings::save(&paths::resolved_paths(install_root).settings, settings)
+}
+
+/// Production `create_shortcut`: creates the desktop shortcut to this installer.
+fn production_create_shortcut(app: &App) -> Result<()> {
+    let exe = std::env::current_exe().map_err(|source| AppError::Io {
+        context: "locate running executable".to_string(),
+        path: None,
+        source,
+    })?;
+    let icon = app.install_root.join("dependencies").join("icon.ico");
+    let icon = icon.is_file().then_some(icon.as_path());
+    let target = ShortcutTarget::new(&exe);
+    shortcut::create_shortcut(&target, "Zona Installer", icon)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1327,7 +1425,6 @@ mod tests {
     use std::sync::Mutex;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    // ---- fixtures ---------------------------------------------------------
 
     fn node(id: &str, children: Vec<ChoiceNode>) -> ChoiceNode {
         ChoiceNode {
@@ -1443,7 +1540,6 @@ mod tests {
         Ok(app)
     }
 
-    // ---- injectable host fns ---------------------------------------------
 
     fn ok_drives() -> Result<Vec<String>> {
         Ok(vec!["C:\\".to_string()])
@@ -1542,7 +1638,6 @@ mod tests {
         Ok(())
     }
 
-    // ---- taskbar-flash seam -----------------------------------------------
 
     /// Counts taskbar-flash requests.
     static FLASH_CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -1571,7 +1666,6 @@ mod tests {
         })
     }
 
-    // ---- hand-off seam fakes ---------------------------------------------
 
     /// Records each `spawn_relocated_copy` call and reports success. A `fn`
     /// pointer cannot capture, so the observations go in a static.
@@ -1673,6 +1767,18 @@ mod tests {
         })
     }
 
+    fn default_settings(_install_root: &Path) -> Settings {
+        Settings::default()
+    }
+
+    fn ok_save_settings(_install_root: &Path, _settings: &Settings) -> Result<()> {
+        Ok(())
+    }
+
+    fn ok_create_shortcut(_app: &App) -> Result<()> {
+        Ok(())
+    }
+
     fn test_host() -> Host {
         Host {
             drives: ok_drives,
@@ -1685,10 +1791,12 @@ mod tests {
             run_finish_actions: ok_finish,
             launch_mo2: ok_launch,
             flash_taskbar: noop_flash,
+            load_settings: default_settings,
+            save_settings: ok_save_settings,
+            create_shortcut: ok_create_shortcut,
         }
     }
 
-    // ---- temp dirs --------------------------------------------------------
 
     fn unique_temp_dir(tag: &str) -> PathBuf {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -1730,7 +1838,6 @@ mod tests {
         }
     }
 
-    // ---- tests ------------------------------------------------------------
 
     /// Driving `handle` produces the expected `phase`.
     #[test]
@@ -2034,14 +2141,14 @@ mod tests {
         assert!(matches!(app.view_model().phase, Phase::Fatal(_)));
 
         // The guard did not swallow the fatal path: a later event is still
-        // handled. `Cancel` leaves the Fatal popup and returns to `Choices`
-        // because the config is already loaded -- an observable state change
-        // proving the event reached the state machine.
+        // handled. This app came from the launcher (canonical start), so `Cancel`
+        // returns there -- an observable state change proving the event reached
+        // the state machine.
         app.handle(Event::Cancel)
             .expect("a later event must still be handled");
         assert_eq!(
             app.view_model().phase,
-            Phase::Choices,
+            Phase::Launcher { game_present: false },
             "the event was handled, not swallowed by the guard"
         );
 
@@ -2060,8 +2167,8 @@ mod tests {
 
         let production = Host::production().run_finish_actions;
 
-        // Nothing enabled: a no-op — the downloads dir is kept, and neither the
-        // real Desktop (shortcut) nor a game is touched.
+        // Nothing enabled: the downloads dir is kept, and neither the real
+        // Desktop (shortcut) nor a game is touched.
         let mut idle =
             choices_app(outcome(false, root.clone()), test_host()).expect("bootstrap");
         idle.view.phase = Phase::Finished;
@@ -2209,8 +2316,8 @@ mod tests {
         let drive = base.join("drive");
         let drive_str = drive.to_string_lossy().to_string();
 
-        // (a) No `<drive>\Zona`: a clean drive hands off to the relocated copy —
-        // the old process spawns it once and asks to close, staying on the drive
+        // (a) No `<drive>\Zona`: a clean drive hands off to the relocated copy.
+        // The old process spawns it once and asks to close, staying on the drive
         // picker rather than advancing to Choices.
         let _guard = SPAWN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         SPAWN_CALLS.store(0, Ordering::SeqCst);
@@ -2479,7 +2586,6 @@ mod tests {
         cleanup(&base);
     }
 
-    // ---- launcher ---------------------------------------------------------
 
     /// A canonical start (no relocation needed) opens the launcher window;
     /// without a `mo2` install the game is reported absent.
@@ -2921,6 +3027,8 @@ mod tests {
             context: "download assets".to_string(),
             exit_code: Some(7),
             log_path: Some(tool_log.clone()),
+            reason: None,
+            failing_files: Vec::new(),
         };
         let state = FatalState::from_error(&tool, false, Some(&run_log));
         assert_eq!(
@@ -2930,7 +3038,6 @@ mod tests {
         );
     }
 
-    // ---- taskbar flash wiring --------------------------------------------
 
     /// A download stage that fails, driving the ASYNC worker-error path into
     /// `Phase::Fatal` so the fatal flash can be asserted for that entry path too
@@ -3123,7 +3230,7 @@ mod tests {
     }
 
     /// Ordinary download-progress ticks while `Downloading` (and entering
-    /// `Downloading` itself) do not flash — the notification is
+    /// `Downloading` itself) do not flash; the notification is
     /// transition-triggered, not per-frame.
     #[test]
     fn download_progress_ticks_do_not_flash() {
@@ -3214,7 +3321,7 @@ mod tests {
         cleanup(&root);
     }
 
-    /// A failed flash is best-effort — it does not turn the state into
+    /// A failed flash is best-effort: it does not turn the state into
     /// `Phase::Fatal`, does not stop the transition, and leaves the install
     /// runnable.
     #[test]
