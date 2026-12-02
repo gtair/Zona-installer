@@ -1,18 +1,23 @@
-# One script for both build types:
-#   .\build-release.ps1            -> dev build (internal testing, unsigned)
-#   .\build-release.ps1 -Release   -> release build (always signed, key prompted)
+# One script for both build types. It asks whether you want a dev or release
+# build instead of taking a flag.
 #
 # Dev output:     release\zona-installer-dev.zip
 # Release output: release\zona-installer.zip + release\zona-installer.zip.asc
 
-param(
-    # Build a signed public release. Without this switch, an unsigned dev
-    # package is built instead.
-    [switch]$Release
-)
-
 $ProjectRoot = $PSScriptRoot
 $releaseDir = Join-Path $ProjectRoot "release"
+
+$Release = $false
+do {
+    $buildType = Read-Host "Build type: d(ev) or r(elease) [d]"
+    switch ($buildType.Trim().ToLowerInvariant()) {
+        "d"  { $valid = $true }
+        "dev" { $valid = $true }
+        "r"  { $Release = $true; $valid = $true }
+        "release" { $Release = $true; $valid = $true }
+        default { $valid = $false; Write-Host "Invalid choice. Enter d (dev) or r (release)." -ForegroundColor Yellow }
+    }
+} while (-not $valid)
 
 if ($Release) {
     $stagingDir = Join-Path $releaseDir "installer"

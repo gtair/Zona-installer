@@ -104,9 +104,8 @@ fn draw_screen(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
         // Launcher: the three-option window shown at a canonical start.
         Phase::Launcher { .. } => {
             ui::launcher::draw(ui, view, events);
-            if view.settings_open {
-                ui::settings::draw(ui.ctx(), view, events);
-            }
+            // Always drawn so the sheet can animate both open and closed.
+            ui::settings::draw(ui.ctx(), view, events);
         }
         // Relocation: the drive picker and the "Zona already exists" prompt.
         Phase::Relocation { .. } | Phase::RelocationTargetExists { .. } => {
@@ -165,7 +164,7 @@ fn report_startup_failure(message: &str) {
 }
 
 /// The application icon
-static APP_ICON_ICO: &[u8] = include_bytes!("../dependencies/icon.ico");
+static APP_ICON_ICO: &[u8] = include_bytes!("../assets/icon.ico");
 
 /// Decodes the window icon from the embedded `.ico` bytes.
 ///
@@ -225,6 +224,8 @@ fn run() -> eframe::Result {
         "Zona Installer",
         options,
         Box::new(|cc| {
+            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+
             let shell = match App::new() {
                 Ok(mut app) => {
                     // Wake the UI when worker progress arrives.

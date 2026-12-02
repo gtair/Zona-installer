@@ -32,13 +32,6 @@ pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
 
     ui.add_space(4.0);
     ui.separator();
-    // Back returns to the launcher, the hub the installer was reached from.
-    let back = ui.add_enabled(true, egui::Button::new("Back"));
-    #[cfg(test)]
-    record_rect(BACK_KEY, BACK_KEY, back.rect, back.enabled());
-    if back.clicked() {
-        events.push(Event::BackToLauncher);
-    }
     ui.add_space(4.0);
     // Confirm is disabled until the selection is a complete root->leaf path.
     let confirm = ui.add_enabled(view.can_confirm, egui::Button::new("Confirm choices"));
@@ -47,6 +40,47 @@ pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
     if confirm.clicked() {
         events.push(Event::ConfirmChoices);
     }
+
+    draw_back_button(ui, events);
+}
+
+/// The top-right corner arrow, mirroring the launcher's settings gear.
+///
+/// "Go back" is secondary here, so it stays out of the primary button flow and
+/// out of reach of an accidental click while aiming at Confirm.
+fn draw_back_button(ui: &mut egui::Ui, events: &mut Vec<Event>) {
+    let response = egui::Area::new(egui::Id::new("choice_back_arrow"))
+        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-16.0, 16.0))
+        .default_size(egui::vec2(36.0, 36.0))
+        .order(egui::Order::Middle)
+        .show(ui.ctx(), |ui| {
+            let size = egui::vec2(36.0, 36.0);
+            let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+            if ui.is_rect_visible(rect) {
+                let visuals = ui.style().interact(&response);
+                let rounding = egui::CornerRadius::same(6);
+                if response.hovered() {
+                    ui.painter()
+                        .rect_filled(rect, rounding, visuals.weak_bg_fill);
+                }
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "⬅",
+                    egui::FontId::proportional(20.0),
+                    visuals.text_color(),
+                );
+            }
+            #[cfg(test)]
+            record_rect(BACK_KEY, BACK_KEY, rect, true);
+            response
+        })
+        .inner;
+
+    if response.clicked() {
+        events.push(Event::BackToLauncher);
+    }
+    response.on_hover_text("Back");
 }
 
 /// Renders one level of the tree: a radio per node, descending into the picked
@@ -390,6 +424,16 @@ mod tests {
         let events = click(&ctx, &view, CONFIRM_KEY);
 
         assert_eq!(events, vec![Event::ConfirmChoices]);
+    }
+
+    /// The top-right corner back arrow forwards `BackToLauncher`.
+    #[test]
+    fn clicking_the_back_arrow_emits_back_to_launcher() {
+        let ctx = egui::Context::default();
+        let view = view(&["install_zona", "sss23", "bhs_hud"], true);
+        let events = click(&ctx, &view, BACK_KEY);
+
+        assert_eq!(events, vec![Event::BackToLauncher]);
     }
 
     /// The Confirm button renders disabled while `can_confirm` is false, and a

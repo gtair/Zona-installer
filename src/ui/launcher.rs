@@ -61,15 +61,6 @@ pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
             events.push(Event::LaunchZona);
         }
 
-        ui.add_space(8.0);
-
-        let settings = ui.add_enabled(true, button("Settings"));
-        #[cfg(test)]
-        record_rect(SETTINGS_KEY, settings.rect, settings.enabled());
-        if settings.clicked() {
-            events.push(Event::OpenSettings);
-        }
-
         if !game_present {
             ui.add_space(12.0);
             ui.label(
@@ -79,6 +70,62 @@ pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
             );
         }
     });
+
+    draw_settings_gear(ui, events);
+}
+
+/// The corner gear button that opens the settings sheet.
+fn draw_settings_gear(ui: &mut egui::Ui, events: &mut Vec<Event>) {
+    let response = egui::Area::new(egui::Id::new("launcher_settings_gear"))
+        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-16.0, 16.0))
+        .default_size(egui::vec2(36.0, 36.0))
+        .order(egui::Order::Middle)
+        .show(ui.ctx(), |ui| {
+            let size = egui::vec2(36.0, 36.0);
+            let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+            if ui.is_rect_visible(rect) {
+                let visuals = ui.style().interact(&response);
+                let rounding = egui::CornerRadius::same(6);
+                if response.hovered() {
+                    ui.painter()
+                        .rect_filled(rect, rounding, visuals.weak_bg_fill);
+                }
+                let icon_rect = rect.shrink2(egui::vec2(8.0, 8.0));
+                egui::Image::new(&gear_texture(ui.ctx())).paint_at(ui, icon_rect);
+            }
+            #[cfg(test)]
+            record_rect(SETTINGS_KEY, rect, true);
+            response
+        })
+        .inner;
+
+    if response.clicked() {
+        events.push(Event::OpenSettings);
+    }
+    response.on_hover_text("Settings");
+}
+
+/// Decodes the embedded gear icon into a texture, once per process.
+///
+/// `egui` ships no image decoders in this build (`eframe` is configured with
+/// `default-features = false`), so `egui::include_image!` has no loader to fall
+/// back on and paints a warning triangle instead. We decode the PNG ourselves
+/// with `eframe`'s public helper and upload the pixels as a texture instead.
+fn gear_texture(ctx: &egui::Context) -> egui::TextureHandle {
+    use std::sync::OnceLock;
+    static GEAR: OnceLock<egui::TextureHandle> = OnceLock::new();
+    GEAR
+        .get_or_init(|| {
+            let icon =
+                eframe::icon_data::from_png_bytes(include_bytes!("../../assets/gear.png"))
+                    .expect("the embedded gear icon must be a valid PNG");
+            let image = egui::ColorImage::from_rgba_unmultiplied(
+                [icon.width as usize, icon.height as usize],
+                &icon.rgba,
+            );
+            ctx.load_texture("zona-gear-icon", image, egui::TextureOptions::LINEAR)
+        })
+        .clone()
 }
 
 // Test-only record of widgets laid out this frame, so tests can drive real
@@ -222,7 +269,7 @@ mod tests {
                 (ZONA_KEY.to_string(), false),
                 (SETTINGS_KEY.to_string(), true),
             ],
-            "installer enabled, MO2/Zona disabled when the game is absent"
+            "installer enabled, MO2/Zona disabled, gear always enabled when the game is absent"
         );
     }
 
@@ -243,7 +290,7 @@ mod tests {
                 (ZONA_KEY.to_string(), true),
                 (SETTINGS_KEY.to_string(), true),
             ],
-            "all three options enabled when the game is installed"
+            "all launch options and the gear enabled when the game is installed"
         );
     }
 
@@ -252,9 +299,13 @@ mod tests {
         let ctx = egui::Context::default();
         let view = view(true);
 
-        assert_eq!(click(&ctx, &view, INSTALLER_KEY), vec![Event::LaunchInstaller]);
+        assert_eq!(
+            click(&ctx, &view, INSTALLER_KEY),
+            vec![Event::LaunchInstaller]
+        );
         assert_eq!(click(&ctx, &view, MO2_KEY), vec![Event::LaunchMo2]);
         assert_eq!(click(&ctx, &view, ZONA_KEY), vec![Event::LaunchZona]);
+        assert_eq!(click(&ctx, &view, SETTINGS_KEY), vec![Event::OpenSettings]);
     }
 
     #[test]

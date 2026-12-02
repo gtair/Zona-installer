@@ -1400,16 +1400,16 @@ fn save_settings_to_root(install_root: &Path, settings: &Settings) -> Result<()>
 }
 
 /// Production `create_shortcut`: creates the desktop shortcut to this installer.
-fn production_create_shortcut(app: &App) -> Result<()> {
+fn production_create_shortcut(_app: &App) -> Result<()> {
     let exe = std::env::current_exe().map_err(|source| AppError::Io {
         context: "locate running executable".to_string(),
         path: None,
         source,
     })?;
-    let icon = app.install_root.join("dependencies").join("icon.ico");
-    let icon = icon.is_file().then_some(icon.as_path());
+    // The executable embeds `assets/icon.ico` (see `build.rs`), so the shortcut
+    // inherits the binary's icon without a separate `icon.ico` on disk.
     let target = ShortcutTarget::new(&exe);
-    shortcut::create_shortcut(&target, "Zona Installer", icon)?;
+    shortcut::create_shortcut(&target, "Zona Installer", None)?;
     Ok(())
 }
 

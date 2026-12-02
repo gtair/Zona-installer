@@ -4,7 +4,7 @@
 fn main() {
     // Declared unconditionally so a resource change rebuilds the binary.
     println!("cargo:rerun-if-changed=manifest/require-administrator.manifest");
-    println!("cargo:rerun-if-changed=dependencies/icon.ico");
+    println!("cargo:rerun-if-changed=assets/icon.ico");
 
     // `CARGO_CFG_TARGET_ENV` describes the target triple's environment ("msvc"
     // or "gnu"), not the host's; `PROFILE` is "debug" or "release".
@@ -15,7 +15,7 @@ fn main() {
     // manifest; debug builds keep their console and skip this.
     if target_env == "msvc" && profile == "release" {
         let mut res = winres::WindowsResource::new();
-        res.set_icon("dependencies/icon.ico");
+        res.set_icon("assets/icon.ico");
         res.set_manifest_file("manifest/require-administrator.manifest");
         res.compile().expect("failed to compile Windows resources");
     }
