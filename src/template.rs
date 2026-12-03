@@ -32,7 +32,6 @@ pub fn fill_template(
     let mut rest = template;
 
     while let Some(open) = rest.find("{{") {
-        // Text before the opening braces is copied verbatim.
         out.push_str(&rest[..open]);
 
         let after_open = &rest[open + 2..];

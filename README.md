@@ -104,7 +104,7 @@ There's a full guide on how to install Zona on linux in the discord. There's als
 
 ## Uninstalling
 
-Delete `<drive>:\Zona` and the `Zona Installer` shortcut. Your saves are in there too, so back them up first if you want to keep them.
+Delete `<drive>:\Zona` and the `Zona Launcher` shortcut. Your saves are in there too, so back them up first if you want to keep them.
 
 ## Bug reports
 

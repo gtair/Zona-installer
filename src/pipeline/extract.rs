@@ -77,7 +77,6 @@ pub fn extract_step_with(
         target.display(),
     );
 
-    // Create the target (and any parents) before extracting.
     std::fs::create_dir_all(&target)
         .map_err(|source| io_error(step, &target, "create extract target", source))?;
 

@@ -20,6 +20,7 @@ pub use crate::pipeline::DownloadStatus;
 use crate::pipeline::{ProgressEvent, VerifyCommand};
 use crate::preflight::{self, PreflightOutcome, SpawnOutcome};
 use crate::settings::Settings;
+use crate::steam;
 use crate::win32::drives;
 use crate::win32::relocate::{self, RelocateOutcome};
 use crate::win32::shortcut::{self, ShortcutTarget};
@@ -135,6 +136,15 @@ impl InstallProgress {
     }
 }
 
+/// The outcome of the most recent Steam operation, shown in the settings sheet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SteamStatus {
+    /// Human-readable result (e.g. "Added to Steam for 2 accounts.").
+    pub message: String,
+    /// `true` for a success notice, `false` for a failure.
+    pub ok: bool,
+}
+
 /// Where the verify-game gate is in its Start -> run -> finish flow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerifyGameStage {
@@ -228,6 +238,8 @@ pub struct ViewModel {
     pub finish_actions: Vec<FinishAction>,
     /// Whether the settings window is open over the launcher.
     pub settings_open: bool,
+    /// The result of the last Steam operation (shown in the settings sheet).
+    pub steam_status: Option<SteamStatus>,
 }
 
 impl ViewModel {
@@ -245,6 +257,7 @@ impl ViewModel {
             download_status: None,
             finish_actions: Vec::new(),
             settings_open: false,
+            steam_status: None,
         }
     }
 }
@@ -275,6 +288,10 @@ pub enum Event {
     Continue,
     /// The user asked to create a desktop shortcut.
     CreateShortcut,
+    /// The user asked to add the launcher to Steam as a non-Steam game.
+    AddToSteam,
+    /// The user asked to remove the launcher from Steam.
+    RemoveFromSteam,
     /// The user picked a relocation drive (Screen pre-flight).
     DriveChosen {
         /// A `C:\`-style root.
@@ -344,6 +361,10 @@ pub(crate) struct Host {
     pub(crate) save_settings: fn(&Path, &Settings) -> Result<()>,
     /// Creates the desktop shortcut for the installer.
     pub(crate) create_shortcut: fn(&App) -> Result<()>,
+    /// Adds the launcher to Steam; returns a user-facing status message.
+    pub(crate) add_to_steam: fn(&App) -> Result<String>,
+    /// Removes the launcher from Steam; returns a user-facing status message.
+    pub(crate) remove_from_steam: fn(&App) -> Result<String>,
 }
 
 impl Host {
@@ -364,6 +385,8 @@ impl Host {
             load_settings: load_settings_from_root,
             save_settings: save_settings_to_root,
             create_shortcut: production_create_shortcut,
+            add_to_steam: production_add_to_steam,
+            remove_from_steam: production_remove_from_steam,
         }
     }
 }
@@ -629,6 +652,8 @@ impl App {
                 Ok(())
             }
             Event::CreateShortcut => self.create_shortcut(),
+            Event::AddToSteam => self.add_to_steam(),
+            Event::RemoveFromSteam => self.remove_from_steam(),
             Event::BackToLauncher => {
                 self.back_to_launcher();
                 Ok(())
@@ -723,6 +748,7 @@ impl App {
         }
         self.settings_open = true;
         self.view.settings_open = true;
+        self.view.steam_status = None;
     }
 
     /// `CloseSettings`: closes the settings window.
@@ -742,6 +768,42 @@ impl App {
             log::warn!(target: "app:settings", "save settings failed: {e}");
         }
         Ok(())
+    }
+
+    /// `AddToSteam`: adds the launcher as a non-Steam game.
+    fn add_to_steam(&mut self) -> Result<()> {
+        self.run_steam_op(self.host.add_to_steam)
+    }
+
+    /// `RemoveFromSteam`: removes the launcher from Steam.
+    fn remove_from_steam(&mut self) -> Result<()> {
+        self.run_steam_op(self.host.remove_from_steam)
+    }
+
+    /// Runs a Steam operation from the settings sheet.
+    ///
+    /// Steam operations are optional conveniences, so a failure is reported in
+    /// the sheet's status line rather than escalated to [`Phase::Fatal`].
+    fn run_steam_op(&mut self, op: fn(&App) -> Result<String>) -> Result<()> {
+        if !self.settings_open {
+            return Ok(());
+        }
+        match op(self) {
+            Ok(message) => self.set_steam_status(&message, true),
+            Err(error) => {
+                log::warn!(target: "app:steam", "Steam operation failed: {error}");
+                self.set_steam_status(&error.to_string(), false);
+            }
+        }
+        Ok(())
+    }
+
+    /// Records the result of a Steam operation for the settings sheet.
+    fn set_steam_status(&mut self, message: &str, ok: bool) {
+        self.view.steam_status = Some(SteamStatus {
+            message: message.to_string(),
+            ok,
+        });
     }
 
     /// `BackToLauncher`: returns to the launcher from the choice screen.
@@ -772,7 +834,6 @@ impl App {
         }
         self.selected = selected;
         self.view.selected = self.selected.clone();
-        // Recompute completeness after every change.
         self.view.can_confirm = is_complete_choice_path(&config.choices, &self.selected);
     }
 
@@ -1409,8 +1470,56 @@ fn production_create_shortcut(_app: &App) -> Result<()> {
     // The executable embeds `assets/icon.ico` (see `build.rs`), so the shortcut
     // inherits the binary's icon without a separate `icon.ico` on disk.
     let target = ShortcutTarget::new(&exe);
-    shortcut::create_shortcut(&target, "Zona Installer", None)?;
+    shortcut::create_shortcut(&target, "Zona Launcher", None)?;
     Ok(())
+}
+
+/// Production `add_to_steam`: adds the launcher as a non-Steam game for every
+/// local Steam user, installing the bundled grid artwork.
+fn production_add_to_steam(app: &App) -> Result<String> {
+    let exe = launcher_exe_path()?;
+    let art_dir = steam_art_dir(&app.install_root);
+    let outcome = steam::add_shortcut(&exe, &art_dir)?;
+    Ok(format_steam_added(&outcome))
+}
+
+/// Production `remove_from_steam`: removes the launcher from every local user.
+fn production_remove_from_steam(_app: &App) -> Result<String> {
+    let exe = launcher_exe_path()?;
+    let outcome = steam::remove_shortcut(&exe)?;
+    let mut message = if outcome.users == 0 {
+        "The Steam shortcut was not present.".to_string()
+    } else {
+        format!("Removed from Steam for {} account(s).", outcome.users)
+    };
+    if outcome.steam_restarted {
+        message.push_str(" Steam has been restarted.");
+    }
+    Ok(message)
+}
+
+/// Formats the add result, noting the automatic restart when it happened.
+fn format_steam_added(outcome: &steam::Outcome) -> String {
+    let mut message = format!("Added to Steam for {} account(s).", outcome.users);
+    if outcome.steam_restarted {
+        message.push_str(" Steam has been restarted.");
+    }
+    message
+}
+
+/// The running executable's path, used as the Steam `Exe` value and the appid
+/// hash input.
+fn launcher_exe_path() -> Result<PathBuf> {
+    std::env::current_exe().map_err(|source| AppError::Io {
+        context: "locate running executable".to_string(),
+        path: None,
+        source,
+    })
+}
+
+/// The bundled Steam artwork directory: `<installer>\dependencies\steam\`.
+fn steam_art_dir(install_root: &Path) -> PathBuf {
+    paths::resolved_paths(install_root).deps.join("steam")
 }
 
 #[cfg(test)]
@@ -1779,6 +1888,14 @@ mod tests {
         Ok(())
     }
 
+    fn ok_add_to_steam(_app: &App) -> Result<String> {
+        Ok("Added to Steam.".to_string())
+    }
+
+    fn ok_remove_from_steam(_app: &App) -> Result<String> {
+        Ok("Removed from Steam.".to_string())
+    }
+
     fn test_host() -> Host {
         Host {
             drives: ok_drives,
@@ -1794,6 +1911,8 @@ mod tests {
             load_settings: default_settings,
             save_settings: ok_save_settings,
             create_shortcut: ok_create_shortcut,
+            add_to_steam: ok_add_to_steam,
+            remove_from_steam: ok_remove_from_steam,
         }
     }
 
@@ -2731,6 +2850,89 @@ mod tests {
         assert!(matches!(app.view_model().phase, Phase::Fatal(_)));
         assert!(!app.should_close(), "a failed launch must not close");
         cleanup(&base);
+    }
+
+    /// `AddToSteam` sets a success status and stays on the launcher (Steam
+    /// operations are optional conveniences: never fatal, never close).
+    #[test]
+    fn add_to_steam_sets_a_success_status() {
+        let root = unique_temp_dir("steam_add");
+        let mut host = test_host();
+        host.add_to_steam = |_app| Ok("Added to Steam for 2 accounts.".to_string());
+        let mut app = App::bootstrap(outcome(false, root.clone()), host).expect("bootstrap");
+        app.handle(Event::OpenSettings).expect("open settings");
+
+        app.handle(Event::AddToSteam).expect("add to Steam");
+
+        assert_eq!(
+            app.view_model().steam_status,
+            Some(SteamStatus {
+                message: "Added to Steam for 2 accounts.".to_string(),
+                ok: true,
+            })
+        );
+        assert!(matches!(app.view_model().phase, Phase::Launcher { .. }));
+        assert!(!app.should_close());
+        cleanup(&root);
+    }
+
+    /// A failed Steam operation is a status-line error, not `Phase::Fatal`.
+    #[test]
+    fn failed_add_to_steam_is_not_fatal() {
+        let root = unique_temp_dir("steam_add_fail");
+        let mut host = test_host();
+        host.add_to_steam = |_app| {
+            Err(AppError::Fatal {
+                message: "Steam was not found.".to_string(),
+                error_id: ErrorId::new("E_STEAM_NOT_FOUND"),
+                log_path: None,
+            })
+        };
+        let mut app = App::bootstrap(outcome(false, root.clone()), host).expect("bootstrap");
+        app.handle(Event::OpenSettings).expect("open settings");
+
+        app.handle(Event::AddToSteam).expect("Steam errors are not fatal");
+
+        assert_eq!(
+            app.view_model().steam_status,
+            Some(SteamStatus {
+                message: "Steam was not found. (error id: E_STEAM_NOT_FOUND)".to_string(),
+                ok: false,
+            })
+        );
+        assert!(matches!(app.view_model().phase, Phase::Launcher { .. }));
+        cleanup(&root);
+    }
+
+    /// Remove routes through its seam with the same non-fatal status handling.
+    #[test]
+    fn remove_from_steam_sets_a_success_status() {
+        let root = unique_temp_dir("steam_remove");
+        let mut host = test_host();
+        host.remove_from_steam = |_app| Ok("Removed from Steam.".to_string());
+        let mut app = App::bootstrap(outcome(false, root.clone()), host).expect("bootstrap");
+        app.handle(Event::OpenSettings).expect("open settings");
+
+        app.handle(Event::RemoveFromSteam).expect("remove");
+        assert_eq!(
+            app.view_model().steam_status.as_ref().map(|s| s.message.as_str()),
+            Some("Removed from Steam.")
+        );
+        cleanup(&root);
+    }
+
+    /// Steam events are no-ops while the settings sheet is closed.
+    #[test]
+    fn steam_events_are_noops_when_settings_are_closed() {
+        let root = unique_temp_dir("steam_closed_sheet");
+        let mut app = App::bootstrap(outcome(false, root.clone()), test_host()).expect("bootstrap");
+
+        // A fresh launcher has the settings sheet closed.
+        app.handle(Event::AddToSteam).expect("noop");
+        app.handle(Event::RemoveFromSteam).expect("noop");
+
+        assert_eq!(app.view_model().steam_status, None);
+        cleanup(&root);
     }
 
     /// `RestartInstall` is recognised, routed to the restart seam only when

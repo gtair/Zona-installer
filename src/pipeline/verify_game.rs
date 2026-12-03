@@ -18,7 +18,6 @@ pub const GAME_EXE_REL: &str = r"..\anomaly\bin\AnomalyDX11AVX.exe";
 /// The tool name reported in log lines for the game process.
 const GAME_TOOL: &str = "AnomalyDX11AVX.exe";
 
-/// Resolves the game executable path for `install_root`.
 pub fn game_exe_path(install_root: &Path) -> PathBuf {
     resolve(install_root, GAME_EXE_REL)
 }
@@ -139,7 +138,6 @@ pub(crate) fn verify_game_step_with(
         exe: exe.display().to_string(),
     });
 
-    // Block until the user clicks Start game (or the gate is cancelled).
     wait_for(verify, VerifyCommand::Start)?;
 
     // A missing/unlaunchable executable is the ONLY hard failure.
@@ -156,7 +154,6 @@ pub(crate) fn verify_game_step_with(
 
     on_progress(ProgressEvent::VerifyGameFinished);
 
-    // Block until the user acknowledges with Continue (or the gate is cancelled).
     wait_for(verify, VerifyCommand::Continue)?;
     Ok(())
 }

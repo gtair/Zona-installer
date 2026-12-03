@@ -140,7 +140,6 @@ fn run(args: &Args) -> Result<(), String> {
     // 1. Wait for the old installer to fully exit, releasing its exe lock.
     wait_for_process(args.installer_pid);
 
-    // 2. Download the release zip and its detached signature.
     println!("Downloading update...");
     let zip = download(&args.url)?;
     let signature = download(&args.sig_url)?;
@@ -159,13 +158,11 @@ fn run(args: &Args) -> Result<(), String> {
     extract_zip(&zip, &args.dest)?;
     log(&format!("extracted to {}", args.dest.display()));
 
-    // 5. Verify the new installer exists before launching it.
     let new_exe = args.dest.join(NEW_EXE);
     if !new_exe.is_file() {
         return Err(format!("{} was not found after extraction", new_exe.display()));
     }
 
-    // 6. Relaunch the new installer with the stored flags.
     println!("Launching updated installer...");
     relaunch(&new_exe, &args.relaunch)?;
     log(&format!("relaunched {}", new_exe.display()));

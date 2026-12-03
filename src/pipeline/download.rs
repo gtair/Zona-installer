@@ -153,7 +153,6 @@ pub fn download_all_with(
 ) -> Result<()> {
     let paths = resolved_paths(install_root);
 
-    // 1. Create the download target (and the log dir for aria2c) idempotently.
     create_dir(&paths.downloads, "create downloads directory")?;
     create_dir(&paths.logs, "create logs directory")?;
 
@@ -163,7 +162,6 @@ pub fn download_all_with(
         assets.len(),
     );
 
-    // 2. Skip every needed asset whose file is already present and correct.
     let total = assets.len();
     let mut remaining: Vec<&Asset> = Vec::new();
     for (index, &asset) in assets.iter().enumerate() {
@@ -242,8 +240,6 @@ pub fn download_all_with(
         remaining.push(asset);
     }
 
-    // 3. One aria2c run for the remainder; nothing to do if every file was
-    //    already correct.
     if !remaining.is_empty() {
         let input_file = paths.downloads.join(INPUT_FILE_NAME);
         let log_file = paths.logs.join(ARIA2_LOG_NAME);
@@ -272,9 +268,6 @@ pub fn download_all_with(
         }
     }
 
-    // 4. Our own SHA-256 pass over every file aria2c fetched this run (the ground
-    //    truth). Files skipped in step 2 were hashed moments ago, so they are not
-    //    hashed a second time.
     let fetched = remaining.len();
     for (index, asset) in remaining.iter().enumerate() {
         let path = paths.downloads.join(&asset.file);

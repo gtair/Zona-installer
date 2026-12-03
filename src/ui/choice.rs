@@ -112,7 +112,6 @@ fn draw_level(
             ui.label(egui::RichText::new(&node.description).small().weak());
         }
 
-        // Expand only the picked node.
         if picked && !node.choices.is_empty() {
             ui.indent(("choices", &node.id), |ui| {
                 draw_level(ui, &node.choices, selected, events, &path);
@@ -222,6 +221,7 @@ mod tests {
             download_status: None,
             finish_actions: Vec::new(),
             settings_open: false,
+            steam_status: None,
         }
     }
 

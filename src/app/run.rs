@@ -28,9 +28,7 @@ pub(crate) type DownloadStage = fn(&Path, &[&Asset], &mut dyn FnMut(DownloadUpda
 
 /// The terminal outcome of a worker, shared with the [`App`].
 enum Terminal {
-    /// Still running.
     Running,
-    /// Finished, with the pipeline's result.
     Finished(Result<()>),
 }
 
@@ -447,6 +445,14 @@ mod tests {
         Ok(())
     }
 
+    fn ok_add_to_steam(_app: &App) -> Result<String> {
+        Ok("Added to Steam.".to_string())
+    }
+
+    fn ok_remove_from_steam(_app: &App) -> Result<String> {
+        Ok("Removed from Steam.".to_string())
+    }
+
     fn test_host() -> Host {
         Host {
             drives: one_drive,
@@ -462,6 +468,8 @@ mod tests {
             load_settings: default_settings,
             save_settings: ok_save_settings,
             create_shortcut: ok_create_shortcut,
+            add_to_steam: ok_add_to_steam,
+            remove_from_steam: ok_remove_from_steam,
         }
     }
 

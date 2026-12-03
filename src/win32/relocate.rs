@@ -602,16 +602,13 @@ mod tests {
         assert_eq!(new_exe, install_root.join("zona-installer.exe"));
         assert_eq!(old_dir, exe_dir);
 
-        // Destination has the binary and the whole dependencies tree...
         assert!(install_root.join("zona-installer.exe").exists());
         assert!(install_root.join("dependencies/aria2c.exe").exists());
         assert!(install_root.join("dependencies/7za.exe").exists());
         assert!(install_root.join("dependencies/config.yaml").exists());
-        // ...but not downloads/ or logs/.
         assert!(!install_root.join("downloads").exists());
         assert!(!install_root.join("logs").exists());
 
-        // Source: binary and dependencies are gone; downloads/ and logs/ remain.
         // Copy semantics: the source stays until the relocated copy deletes it.
         assert!(exe_dir.join("zona-installer.exe").exists());
         assert!(exe_dir.join("dependencies").exists());
@@ -643,9 +640,7 @@ mod tests {
             other => panic!("expected TargetExists, got {other:?}"),
         }
 
-        // The pre-existing installer directory is untouched...
         assert!(install_root.join("marker.txt").exists());
-        // ...and nothing was moved out of the source.
         assert!(exe_dir.join("zona-installer.exe").exists());
         assert!(exe_dir.join("dependencies/aria2c.exe").exists());
 
@@ -674,7 +669,6 @@ mod tests {
         write(&old_dir.join("keep.txt"), "x");
         delete_old_folder(&old_dir).expect("delete old folder");
         assert!(!old_dir.exists());
-        // Only the installer dir itself is deleted; the Zona parent remains.
         assert!(zona.exists());
         std::fs::remove_dir_all(&base).expect("cleanup del");
     }

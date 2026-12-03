@@ -133,6 +133,7 @@ mod tests {
             download_status: None,
             finish_actions,
             settings_open: false,
+            steam_status: None,
         }
     }
 

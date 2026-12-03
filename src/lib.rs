@@ -13,6 +13,7 @@ pub mod pipeline;
 pub mod preflight;
 pub mod run;
 pub mod settings;
+pub mod steam;
 pub mod template;
 pub mod toolout;
 pub mod update;

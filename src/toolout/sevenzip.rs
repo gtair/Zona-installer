@@ -79,7 +79,6 @@ fn parse_percent(line: &[u8]) -> Option<u32> {
     Some(value)
 }
 
-/// Trim leading and trailing ASCII whitespace from a byte slice.
 fn trim_ascii(bytes: &[u8]) -> &[u8] {
     let start = bytes
         .iter()

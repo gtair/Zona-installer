@@ -28,18 +28,15 @@ pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
 
     ui.add_space(6.0);
 
-    // The live detail line, directly under the bar.
     if let Some(detail) = &view.install.detail {
         ui.label(detail);
     }
 
-    // `Step [i]: [step information]`.
     ui.label(step_line(&view.install));
 
     ui.add_space(8.0);
     ui.separator();
 
-    // The verify-game gate.
     if let Some(verify) = &view.verify_game {
         ui.label(VERIFY_MESSAGE);
         ui.add_space(6.0);
@@ -190,6 +187,7 @@ mod tests {
             download_status: None,
             finish_actions: Vec::new(),
             settings_open: false,
+            steam_status: None,
         }
     }
 

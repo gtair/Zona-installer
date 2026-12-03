@@ -19,7 +19,6 @@ pub(crate) fn restart_install(app: &mut App) -> Result<()> {
         return Ok(());
     }
 
-    // Reset the step index / progress bar for the full applicable run.
     let total = match &app.config {
         Some(config) => gating::needed_steps(config, &app.selected).len(),
         None => 0,
@@ -39,7 +38,6 @@ pub(crate) fn restart_install(app: &mut App) -> Result<()> {
     app.view.verify_game = None;
     app.view.install_can_start = false;
 
-    // Re-enter the install screen and re-dispatch the pipeline from step 1.
     log::info!(target: "app:restart", "restarting install from scratch");
     app.view.phase = Phase::Installing;
     let start = app.host.start_install;
@@ -189,6 +187,14 @@ mod tests {
         Ok(())
     }
 
+    fn ok_add_to_steam(_app: &App) -> Result<String> {
+        Ok("Added to Steam.".to_string())
+    }
+
+    fn ok_remove_from_steam(_app: &App) -> Result<String> {
+        Ok("Removed from Steam.".to_string())
+    }
+
     /// A host whose restart seam is the REAL [`restart_install`] under test and
     /// whose install seam is overridden per test (canned worker, no pipeline).
     fn test_host() -> Host {
@@ -206,6 +212,8 @@ mod tests {
             load_settings: default_settings,
             save_settings: ok_save_settings,
             create_shortcut: ok_create_shortcut,
+            add_to_steam: ok_add_to_steam,
+            remove_from_steam: ok_remove_from_steam,
         }
     }
 
@@ -297,7 +305,6 @@ mod tests {
 
         app.handle(Event::RestartInstall).expect("restart");
 
-        // The step index / progress bar is reset to 0 / the full run.
         assert_eq!(app.view_model().install.step, 0, "step index reset to 0");
         assert_eq!(app.view_model().install.label, None, "step label reset");
         assert_eq!(
@@ -393,7 +400,6 @@ mod tests {
 
         app.handle(Event::RestartInstall).expect("restart");
 
-        // The re-run happened AND nothing already-extracted was rolled back.
         assert_eq!(
             EXTRACT_CALLS.load(Ordering::SeqCst),
             2,

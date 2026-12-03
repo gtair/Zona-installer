@@ -4,7 +4,6 @@
 use eframe::egui;
 use zona_installer::app::{Event, Phase, ViewModel};
 
-/// Test-only ids for the three buttons.
 #[cfg(test)]
 const INSTALLER_KEY: &str = "__launcher_installer__";
 #[cfg(test)]
@@ -74,7 +73,6 @@ pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
     draw_settings_gear(ui, events);
 }
 
-/// The corner gear button that opens the settings sheet.
 fn draw_settings_gear(ui: &mut egui::Ui, events: &mut Vec<Event>) {
     let response = egui::Area::new(egui::Id::new("launcher_settings_gear"))
         .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-16.0, 16.0))
@@ -184,6 +182,7 @@ mod tests {
             download_status: None,
             finish_actions: Vec::new(),
             settings_open: false,
+            steam_status: None,
         }
     }
 

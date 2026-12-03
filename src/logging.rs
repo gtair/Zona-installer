@@ -460,7 +460,6 @@ mod tests {
 
     #[test]
     fn levels_map_the_two_flags_independently() {
-        // (file, console) for every combination of (log_debug, debug_console).
         assert_eq!(levels(false, false), (LevelFilter::Info, LevelFilter::Off));
         assert_eq!(levels(true, false), (LevelFilter::Debug, LevelFilter::Off));
         // The console is DEBUG even though the file stays INFO.

@@ -146,7 +146,6 @@ pub fn download(
         log_path,
     );
 
-    // Emit a final record if the stream ended without a trailing separator.
     buffer.flush(&mut |line| process_line(line, &mut pending, on_progress));
 
     match result {
@@ -401,7 +400,6 @@ mod tests {
             format!("--user-agent={USER_AGENT}"),
         ];
         assert_eq!(args, expected);
-        // The UA is a Chrome UA.
         assert!(args
             .iter()
             .any(|arg| arg == &format!("--user-agent={USER_AGENT}")));

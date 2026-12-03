@@ -4,6 +4,8 @@ pub mod console;
 pub mod drives;
 pub mod job;
 pub mod messagebox;
+pub mod process;
+pub mod registry;
 pub mod relocate;
 pub mod shortcut;
 pub mod single_instance;

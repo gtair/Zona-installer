@@ -10,7 +10,6 @@ const DELETE_KEY: &str = "__relocation_delete__";
 #[cfg(test)]
 const CANCEL_KEY: &str = "__relocation_cancel__";
 
-/// Renders whichever relocation screen the phase calls for.
 pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
     #[cfg(test)]
     clear_recorded();
@@ -22,8 +21,6 @@ pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
     }
 }
 
-/// The drive picker: one button per drive; clicking one forwards
-/// [`Event::DriveChosen`].
 fn draw_drive_picker(ui: &mut egui::Ui, drives: &[String], events: &mut Vec<Event>) {
     ui.heading("Choose where to install");
     ui.label("Zona is installed into a `Zona` folder on the drive you pick.");
@@ -134,6 +131,7 @@ mod tests {
             download_status: None,
             finish_actions: Vec::new(),
             settings_open: false,
+            steam_status: None,
         }
     }
 

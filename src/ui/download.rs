@@ -223,7 +223,6 @@ fn draw_multipart_row(ui: &mut egui::Ui, stem: &str, parts: &[&DownloadRow]) {
     let toggle_id = egui::Id::new(("multipart", stem));
     let is_open = ui.data_mut(|data| *data.get_temp_mut_or_insert_with(toggle_id, || true));
 
-    // Header row: toggle + name + right-aligned status badge.
     ui.horizontal(|ui| {
         if collapse_toggle(ui, is_open).clicked() {
             ui.data_mut(|data| {
@@ -238,10 +237,8 @@ fn draw_multipart_row(ui: &mut egui::Ui, stem: &str, parts: &[&DownloadRow]) {
         });
     });
 
-    // The overall bar, full width, directly under the archive name.
     ui.add(egui::ProgressBar::new(avg).text(bar_text));
 
-    // The parts, indented once.
     if is_open {
         ui.indent(("parts", stem), |ui| {
             for part in parts {
@@ -377,6 +374,7 @@ mod tests {
             download_status: None,
             finish_actions: Vec::new(),
             settings_open: false,
+            steam_status: None,
         }
     }
 

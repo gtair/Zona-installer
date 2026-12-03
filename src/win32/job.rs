@@ -145,7 +145,6 @@ impl JobHandle {
             if msg_type == JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO {
                 return Ok(());
             }
-            // Any other notification: keep waiting.
         }
     }
 }

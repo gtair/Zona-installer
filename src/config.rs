@@ -47,9 +47,7 @@ pub struct ChoiceNode {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(from = "StringOrList")]
 pub enum ChoiceSpec {
-    /// A single gating id.
     One(ChoiceId),
-    /// Several gating ids.
     Many(Vec<ChoiceId>),
 }
 
@@ -69,9 +67,7 @@ impl From<StringOrList> for ChoiceSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(from = "StringOrList")]
 pub enum DirSpec {
-    /// A single path.
     One(String),
-    /// Several paths.
     Many(Vec<String>),
 }
 
