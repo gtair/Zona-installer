@@ -4,6 +4,7 @@
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -59,13 +60,18 @@ struct Sink {
     /// [`current_log_path`]).
     path: PathBuf,
     file: Mutex<Option<std::fs::File>>,
-    file_level: LevelFilter,
-    console_level: LevelFilter,
+    /// The current file/console level filters, encoded via [`encode`]. Stored
+    /// atomically so [`set_debug_options`] can switch them live while workers
+    /// keep logging on other threads.
+    file_level: AtomicU8,
+    console_level: AtomicU8,
 }
 
 impl Sink {
     fn emit(&self, record: &Record<'_>) {
         let level = record.level().to_level_filter();
+        let file_level = decode(self.file_level.load(Ordering::Relaxed));
+        let console_level = decode(self.console_level.load(Ordering::Relaxed));
         let source = if record.target().is_empty() {
             record.module_path().unwrap_or("?")
         } else {
@@ -78,7 +84,7 @@ impl Sink {
             &record.args().to_string(),
         );
 
-        if level <= self.file_level {
+        if level <= file_level {
             if let Ok(mut guard) = self.file.lock() {
                 if let Some(file) = guard.as_mut() {
                     let _ = writeln!(file, "{line}");
@@ -86,7 +92,7 @@ impl Sink {
             }
         }
 
-        if level <= self.console_level {
+        if level <= console_level {
             let mut stderr = std::io::stderr().lock();
             let _ = writeln!(stderr, "{line}");
         }
@@ -100,9 +106,11 @@ impl Log for GlobalLogger {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
         let level = metadata.level().to_level_filter();
         match CURRENT.lock() {
-            Ok(guard) => guard
-                .as_ref()
-                .is_some_and(|sink| level <= sink.file_level || level <= sink.console_level),
+            Ok(guard) => guard.as_ref().is_some_and(|sink| {
+                let file_level = decode(sink.file_level.load(Ordering::Relaxed));
+                let console_level = decode(sink.console_level.load(Ordering::Relaxed));
+                level <= file_level || level <= console_level
+            }),
             Err(_) => false,
         }
     }
@@ -167,11 +175,14 @@ pub fn current_log_path() -> Option<PathBuf> {
 }
 
 /// The independent `(file, console)` level filters for a run.
+///
+/// The file is `Debug` with `log_debug`, otherwise `Warn`. The console mirror
+/// is `Debug` whenever the console is shown, otherwise `Off`.
 fn levels(log_debug: bool, debug_console: bool) -> (LevelFilter, LevelFilter) {
     let file = if log_debug {
         LevelFilter::Debug
     } else {
-        LevelFilter::Info
+        LevelFilter::Warn
     };
     let console = if debug_console {
         LevelFilter::Debug
@@ -179,6 +190,48 @@ fn levels(log_debug: bool, debug_console: bool) -> (LevelFilter, LevelFilter) {
         LevelFilter::Off
     };
     (file, console)
+}
+
+/// Encodes a [`LevelFilter`] into the [`AtomicU8`] slots on [`Sink`].
+fn encode(filter: LevelFilter) -> u8 {
+    match filter {
+        LevelFilter::Off => 0,
+        LevelFilter::Error => 1,
+        LevelFilter::Warn => 2,
+        LevelFilter::Info => 3,
+        LevelFilter::Debug => 4,
+        LevelFilter::Trace => 5,
+    }
+}
+
+/// Decodes the [`AtomicU8`] slots on [`Sink`] back into a [`LevelFilter`].
+fn decode(value: u8) -> LevelFilter {
+    match value {
+        0 => LevelFilter::Off,
+        1 => LevelFilter::Error,
+        2 => LevelFilter::Warn,
+        3 => LevelFilter::Info,
+        4 => LevelFilter::Debug,
+        _ => LevelFilter::Trace,
+    }
+}
+
+/// Switches the active sink's file/console levels live.
+///
+/// Called when a debug toggle changes in the settings sheet, so the change takes
+/// effect without a relaunch. No-op when no logger is installed yet.
+pub fn set_debug_options(log_debug: bool, debug_console: bool) {
+    let (file_level, console_level) = levels(log_debug, debug_console);
+    if let Ok(mut current) = CURRENT.lock() {
+        if let Some(sink) = current.as_mut() {
+            sink.file_level.store(encode(file_level), Ordering::Relaxed);
+            sink.console_level
+                .store(encode(console_level), Ordering::Relaxed);
+        }
+    }
+    // The global gate must admit the max of both levels, or one sink starves the
+    // other (same invariant `init_logger` establishes).
+    log::set_max_level(std::cmp::max(file_level, console_level));
 }
 
 /// Creates this run's timestamped log file and installs the global logger.
@@ -211,8 +264,8 @@ pub fn init_logger(log_dir: &Path, log_debug: bool, debug_console: bool) -> Resu
     let sink = Arc::new(Sink {
         path: path.clone(),
         file: Mutex::new(Some(file)),
-        file_level,
-        console_level,
+        file_level: AtomicU8::new(encode(file_level)),
+        console_level: AtomicU8::new(encode(console_level)),
     });
 
     INSTALL.call_once(|| {
@@ -460,10 +513,10 @@ mod tests {
 
     #[test]
     fn levels_map_the_two_flags_independently() {
-        assert_eq!(levels(false, false), (LevelFilter::Info, LevelFilter::Off));
+        assert_eq!(levels(false, false), (LevelFilter::Warn, LevelFilter::Off));
         assert_eq!(levels(true, false), (LevelFilter::Debug, LevelFilter::Off));
-        // The console is DEBUG even though the file stays INFO.
-        assert_eq!(levels(false, true), (LevelFilter::Info, LevelFilter::Debug));
+        // The console is DEBUG even though the file stays WARN.
+        assert_eq!(levels(false, true), (LevelFilter::Warn, LevelFilter::Debug));
         assert_eq!(levels(true, true), (LevelFilter::Debug, LevelFilter::Debug));
     }
 
@@ -535,13 +588,14 @@ mod tests {
     }
 
     #[test]
-    fn run_log_records_info_but_not_debug_when_log_debug_is_false() {
+    fn run_log_records_warn_but_not_info_or_debug_when_log_debug_is_false() {
         // Guarded: this installs the process-global sink.
         let _guard = log_lock();
-        let dir = temp_log_dir("info_only");
+        let dir = temp_log_dir("warn_only");
 
-        // The console flag is ON, but the file level must still be INFO.
+        // The console flag is ON, but the file level must still be WARN.
         let handle = init_logger(&dir, false, true).unwrap();
+        log::warn!(target: "src:func", "WARN marker line");
         log::info!(target: "src:func", "INFO marker line");
         log::debug!(target: "src:func", "DEBUG marker line");
         let path = handle.path.clone();
@@ -549,8 +603,12 @@ mod tests {
 
         let contents = std::fs::read_to_string(&path).unwrap();
         assert!(
-            contents.contains("INFO marker line"),
-            "the INFO line must be recorded: {contents:?}"
+            contents.contains("WARN marker line"),
+            "the WARN line must be recorded: {contents:?}"
+        );
+        assert!(
+            !contents.contains("INFO marker line"),
+            "INFO must not reach a log_debug=false file: {contents:?}"
         );
         assert!(
             !contents.contains("DEBUG marker line"),
@@ -582,6 +640,38 @@ mod tests {
             "the DEBUG line must be recorded when log_debug=true: {contents:?}"
         );
         assert_eq!(log_file_count(&dir), 1, "exactly one log file per run");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_debug_options_switches_the_file_level_live() {
+        let _guard = log_lock();
+        let dir = temp_log_dir("live_switch");
+
+        let handle = init_logger(&dir, false, false).unwrap();
+        log::warn!(target: "src:func", "WARN before");
+        log::debug!(target: "src:func", "DEBUG before");
+
+        set_debug_options(true, false);
+        log::debug!(target: "src:func", "DEBUG after");
+
+        let path = handle.path.clone();
+        drop(handle);
+
+        let contents = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            contents.contains("WARN before"),
+            "the WARN line must be recorded: {contents:?}"
+        );
+        assert!(
+            !contents.contains("DEBUG before"),
+            "DEBUG must not be recorded before the switch: {contents:?}"
+        );
+        assert!(
+            contents.contains("DEBUG after"),
+            "DEBUG must be recorded after the live switch: {contents:?}"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

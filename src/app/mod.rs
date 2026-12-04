@@ -18,7 +18,7 @@ use crate::logging;
 use crate::paths::{self, RootMode};
 pub use crate::pipeline::DownloadStatus;
 use crate::pipeline::{ProgressEvent, VerifyCommand};
-use crate::preflight::{self, PreflightOutcome, SpawnOutcome};
+use crate::preflight::{self, DebugOptions, PreflightOutcome, SpawnOutcome};
 use crate::settings::Settings;
 use crate::steam;
 use crate::win32::drives;
@@ -240,6 +240,10 @@ pub struct ViewModel {
     pub settings_open: bool,
     /// The result of the last Steam operation (shown in the settings sheet).
     pub steam_status: Option<SteamStatus>,
+    /// Whether the "Debug console" setting is enabled.
+    pub debug_console: bool,
+    /// Whether the "Debug log" setting is enabled.
+    pub log_debug: bool,
 }
 
 impl ViewModel {
@@ -258,6 +262,8 @@ impl ViewModel {
             finish_actions: Vec::new(),
             settings_open: false,
             steam_status: None,
+            debug_console: false,
+            log_debug: false,
         }
     }
 }
@@ -276,6 +282,16 @@ pub enum Event {
     },
     /// The user closed the settings window.
     CloseSettings,
+    /// The "Debug console" checkbox in settings was toggled.
+    ToggleDebugConsole {
+        /// The new checkbox state.
+        on: bool,
+    },
+    /// The "Debug log" checkbox in settings was toggled.
+    ToggleLogDebug {
+        /// The new checkbox state.
+        on: bool,
+    },
     /// The user confirmed the choices (Screen 1 -> download).
     ConfirmChoices,
     /// The user started the install pipeline (Screen 3).
@@ -436,6 +452,9 @@ pub struct App {
     launcher_done: bool,
     /// The persisted installer-local settings.
     settings: Settings,
+    /// The debug flags from the launch arguments, OR'd with the persisted
+    /// settings to compute the effective console/log behaviour for this run.
+    cli_debug: DebugOptions,
     /// Whether the settings window is open.
     settings_open: bool,
     /// Whether this run reached the launcher at least once.
@@ -478,6 +497,7 @@ impl App {
             hand_off_done: false,
             launcher_done: false,
             settings: Settings::default(),
+            cli_debug: outcome.debug,
             settings_open: false,
             came_from_launcher: false,
         };
@@ -651,6 +671,8 @@ impl App {
                 self.close_settings();
                 Ok(())
             }
+            Event::ToggleDebugConsole { on } => self.toggle_debug_console(on),
+            Event::ToggleLogDebug { on } => self.toggle_log_debug(on),
             Event::CreateShortcut => self.create_shortcut(),
             Event::AddToSteam => self.add_to_steam(),
             Event::RemoveFromSteam => self.remove_from_steam(),
@@ -719,6 +741,8 @@ impl App {
         self.settings_open = false;
         self.view.settings_open = false;
         self.settings = (self.host.load_settings)(&self.install_root);
+        self.view.debug_console = self.settings.debug_console;
+        self.view.log_debug = self.settings.log_debug;
         if !self.settings.desktop_shortcut_created {
             match (self.host.create_shortcut)(self) {
                 Ok(()) => {
@@ -755,6 +779,51 @@ impl App {
     fn close_settings(&mut self) {
         self.settings_open = false;
         self.view.settings_open = false;
+    }
+
+    /// `ToggleDebugConsole`: flips the "Debug console" setting and applies it.
+    fn toggle_debug_console(&mut self, on: bool) -> Result<()> {
+        if !self.settings_open {
+            return Ok(());
+        }
+        self.settings.debug_console = on;
+        self.view.debug_console = on;
+        self.sync_debug();
+        self.save_settings();
+        Ok(())
+    }
+
+    /// `ToggleLogDebug`: flips the "Debug log" setting and applies it.
+    fn toggle_log_debug(&mut self, on: bool) -> Result<()> {
+        if !self.settings_open {
+            return Ok(());
+        }
+        self.settings.log_debug = on;
+        self.view.log_debug = on;
+        self.sync_debug();
+        self.save_settings();
+        Ok(())
+    }
+
+    /// Applies the effective debug behaviour (persisted settings OR'd with the
+    /// launch flags) to the live logger and console, so a settings change takes
+    /// effect immediately rather than on the next launch.
+    fn sync_debug(&self) {
+        let log_debug = self.settings.log_debug || self.cli_debug.log_debug;
+        let debug_console = self.settings.debug_console || self.cli_debug.debug_console;
+        logging::set_debug_options(log_debug, debug_console);
+        if debug_console {
+            let _ = crate::win32::console::show_console();
+        } else {
+            crate::win32::console::hide_console();
+        }
+    }
+
+    /// Persists the settings, logging (not failing on) a save error.
+    fn save_settings(&self) {
+        if let Err(e) = (self.host.save_settings)(&self.install_root, &self.settings) {
+            log::warn!(target: "app:settings", "save settings failed: {e}");
+        }
     }
 
     /// `CreateShortcut`: creates the desktop shortcut from the settings window.
@@ -2873,6 +2942,37 @@ mod tests {
         );
         assert!(matches!(app.view_model().phase, Phase::Launcher { .. }));
         assert!(!app.should_close());
+        cleanup(&root);
+    }
+
+    /// Toggling the debug settings updates the view model and persists the new
+    /// value through the save seam.
+    #[test]
+    fn toggling_debug_settings_updates_the_view_and_persists() {
+        let root = unique_temp_dir("debug_toggle");
+        static SAVED: Mutex<Vec<Settings>> = Mutex::new(Vec::new());
+        SAVED.lock().expect("saved lock").clear();
+
+        let mut host = test_host();
+        host.save_settings = |_root, settings| {
+            SAVED.lock().expect("saved lock").push(settings.clone());
+            Ok(())
+        };
+
+        let mut app = App::bootstrap(outcome(false, root.clone()), host).expect("bootstrap");
+        app.handle(Event::OpenSettings).expect("open settings");
+
+        app.handle(Event::ToggleDebugConsole { on: true }).expect("toggle console");
+        app.handle(Event::ToggleLogDebug { on: true }).expect("toggle log");
+
+        assert!(app.view_model().debug_console);
+        assert!(app.view_model().log_debug);
+
+        let saved = SAVED.lock().expect("saved lock");
+        let last = saved.last().expect("a save was recorded");
+        assert!(last.debug_console, "debug_console must be persisted");
+        assert!(last.log_debug, "log_debug must be persisted");
+
         cleanup(&root);
     }
 

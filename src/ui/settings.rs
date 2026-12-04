@@ -12,6 +12,10 @@ const CREATE_KEY: &str = "__settings_create_shortcut__";
 const ADD_KEY: &str = "__settings_add_to_steam__";
 #[cfg(test)]
 const REMOVE_KEY: &str = "__settings_remove_from_steam__";
+#[cfg(test)]
+const DEBUG_CONSOLE_KEY: &str = "__settings_debug_console__";
+#[cfg(test)]
+const DEBUG_LOG_KEY: &str = "__settings_debug_log__";
 
 /// Renders the settings as a right-hand sheet that slides over the launcher.
 ///
@@ -151,6 +155,31 @@ pub fn draw(ctx: &egui::Context, view: &ViewModel, events: &mut Vec<Event>) {
                             .color(color),
                     );
                 }
+
+                ui.add_space(12.0);
+                ui.separator();
+                ui.add_space(12.0);
+
+                section_header(ui, "Debug");
+                ui.add_space(6.0);
+
+                let mut console = view.debug_console;
+                let console_checkbox = ui.checkbox(&mut console, "Show console window");
+                #[cfg(test)]
+                record_rect(DEBUG_CONSOLE_KEY, console_checkbox.rect, console_checkbox.enabled());
+                if console_checkbox.changed() {
+                    events.push(Event::ToggleDebugConsole { on: console });
+                }
+
+                ui.add_space(8.0);
+
+                let mut log_debug = view.log_debug;
+                let log_checkbox = ui.checkbox(&mut log_debug, "Debug log output");
+                #[cfg(test)]
+                record_rect(DEBUG_LOG_KEY, log_checkbox.rect, log_checkbox.enabled());
+                if log_checkbox.changed() {
+                    events.push(Event::ToggleLogDebug { on: log_debug });
+                }
             });
         });
 }
@@ -217,6 +246,8 @@ mod tests {
             finish_actions: Vec::new(),
             settings_open: true,
             steam_status,
+            debug_console: false,
+            log_debug: false,
         }
     }
 
@@ -318,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn renders_both_sections_and_the_buttons() {
+    fn renders_all_sections_and_the_buttons() {
         let ctx = egui::Context::default();
         let texts = paint(&ctx, &view(None));
 
@@ -328,6 +359,9 @@ mod tests {
             "Steam integration",
             "Add to Steam",
             "Remove from Steam",
+            "Debug",
+            "Show console window",
+            "Debug log output",
         ] {
             assert!(
                 texts.iter().any(|text| text == label),
@@ -344,6 +378,21 @@ mod tests {
         assert_eq!(click(&ctx, &view, CREATE_KEY), vec![Event::CreateShortcut]);
         assert_eq!(click(&ctx, &view, ADD_KEY), vec![Event::AddToSteam]);
         assert_eq!(click(&ctx, &view, REMOVE_KEY), vec![Event::RemoveFromSteam]);
+    }
+
+    #[test]
+    fn debug_checkboxes_forward_the_right_events() {
+        let ctx = egui::Context::default();
+        let view = view(None);
+
+        assert_eq!(
+            click(&ctx, &view, DEBUG_CONSOLE_KEY),
+            vec![Event::ToggleDebugConsole { on: true }]
+        );
+        assert_eq!(
+            click(&ctx, &view, DEBUG_LOG_KEY),
+            vec![Event::ToggleLogDebug { on: true }]
+        );
     }
 
     #[test]

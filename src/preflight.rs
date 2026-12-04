@@ -131,15 +131,27 @@ fn update_source(install_root: &Path) -> Option<(String, String)> {
 /// [`crate::logging::LogHandle`] to hold for the process lifetime, or `None`
 /// when initialisation failed. The install root is derived here (mirroring
 /// [`preflight_checks`]) so the log lands in `<install_root>\logs\`.
-fn start_run_logging(exe_dir: &Path, debug: DebugOptions) -> Option<crate::logging::LogHandle> {
+fn start_run_logging(exe_dir: &Path, cli: DebugOptions) -> Option<crate::logging::LogHandle> {
     let mode = paths::detect_root_mode(exe_dir);
     let install_root = paths::install_root(exe_dir, &mode);
+    // The settings sheet persists the same two toggles; the launch flags win on
+    // top of them (either one enabling the feature keeps it on for this run).
+    let settings = crate::settings::load(&paths::resolved_paths(&install_root).settings);
+    let debug = merge_debug_options(cli, &settings);
     if debug.debug_console {
         // Best effort: bind stderr to a console before the sink mirrors records.
         let _ = crate::win32::console::show_console();
     }
     let logs = paths::resolved_paths(&install_root).logs;
     crate::logging::init_logger(&logs, debug.log_debug, debug.debug_console).ok()
+}
+
+/// The effective debug toggles for a run: launch flags OR the persisted settings.
+fn merge_debug_options(cli: DebugOptions, settings: &crate::settings::Settings) -> DebugOptions {
+    DebugOptions {
+        debug_console: cli.debug_console || settings.debug_console,
+        log_debug: cli.log_debug || settings.log_debug,
+    }
 }
 
 /// [`run`] with the single-instance mutex name supplied explicitly and no

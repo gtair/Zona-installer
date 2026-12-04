@@ -134,6 +134,8 @@ mod tests {
             finish_actions,
             settings_open: false,
             steam_status: None,
+            debug_console: false,
+            log_debug: false,
         }
     }
 

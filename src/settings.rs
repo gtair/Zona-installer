@@ -15,6 +15,11 @@ const SUPPORTED_VERSION: u32 = 1;
 pub struct Settings {
     pub version: u32,
     pub desktop_shortcut_created: bool,
+    /// Whether the debug console window is shown (settings-sheet "Debug console").
+    pub debug_console: bool,
+    /// Whether the log file records DEBUG (settings-sheet "Debug log"); otherwise
+    /// the file stays at WARN.
+    pub log_debug: bool,
 }
 
 impl Default for Settings {
@@ -22,6 +27,8 @@ impl Default for Settings {
         Self {
             version: SUPPORTED_VERSION,
             desktop_shortcut_created: false,
+            debug_console: false,
+            log_debug: false,
         }
     }
 }
@@ -126,6 +133,8 @@ mod tests {
         let settings = Settings {
             version: 1,
             desktop_shortcut_created: true,
+            debug_console: true,
+            log_debug: true,
         };
 
         save(&path, &settings).expect("save settings");
