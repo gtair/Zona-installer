@@ -60,18 +60,16 @@ struct Sink {
     /// [`current_log_path`]).
     path: PathBuf,
     file: Mutex<Option<std::fs::File>>,
-    /// The current file/console level filters, encoded via [`encode`]. Stored
-    /// atomically so [`set_debug_options`] can switch them live while workers
-    /// keep logging on other threads.
+    /// The current file level filter, encoded via [`encode`]. Stored atomically
+    /// so [`set_debug_options`] can switch it live while workers keep logging on
+    /// other threads. The console mirror is always `Debug`.
     file_level: AtomicU8,
-    console_level: AtomicU8,
 }
 
 impl Sink {
     fn emit(&self, record: &Record<'_>) {
         let level = record.level().to_level_filter();
         let file_level = decode(self.file_level.load(Ordering::Relaxed));
-        let console_level = decode(self.console_level.load(Ordering::Relaxed));
         let source = if record.target().is_empty() {
             record.module_path().unwrap_or("?")
         } else {
@@ -92,7 +90,7 @@ impl Sink {
             }
         }
 
-        if level <= console_level {
+        if level <= LevelFilter::Debug {
             let mut stderr = std::io::stderr().lock();
             let _ = writeln!(stderr, "{line}");
         }
@@ -107,9 +105,8 @@ impl Log for GlobalLogger {
         let level = metadata.level().to_level_filter();
         match CURRENT.lock() {
             Ok(guard) => guard.as_ref().is_some_and(|sink| {
-                let file_level = decode(sink.file_level.load(Ordering::Relaxed));
-                let console_level = decode(sink.console_level.load(Ordering::Relaxed));
-                level <= file_level || level <= console_level
+                level <= decode(sink.file_level.load(Ordering::Relaxed))
+                    || level <= LevelFilter::Debug
             }),
             Err(_) => false,
         }
@@ -176,20 +173,15 @@ pub fn current_log_path() -> Option<PathBuf> {
 
 /// The independent `(file, console)` level filters for a run.
 ///
-/// The file is `Debug` with `log_debug`, otherwise `Warn`. The console mirror
-/// is `Debug` whenever the console is shown, otherwise `Off`.
-fn levels(log_debug: bool, debug_console: bool) -> (LevelFilter, LevelFilter) {
+/// The file is `Debug` with `log_debug`, otherwise `Warn`. The console mirror is
+/// always `Debug`, so it accumulates history even while the window is hidden.
+fn levels(log_debug: bool) -> (LevelFilter, LevelFilter) {
     let file = if log_debug {
         LevelFilter::Debug
     } else {
         LevelFilter::Warn
     };
-    let console = if debug_console {
-        LevelFilter::Debug
-    } else {
-        LevelFilter::Off
-    };
-    (file, console)
+    (file, LevelFilter::Debug)
 }
 
 /// Encodes a [`LevelFilter`] into the [`AtomicU8`] slots on [`Sink`].
@@ -216,30 +208,26 @@ fn decode(value: u8) -> LevelFilter {
     }
 }
 
-/// Switches the active sink's file/console levels live.
+/// Switches the active sink's file level live.
 ///
-/// Called when a debug toggle changes in the settings sheet, so the change takes
-/// effect without a relaunch. No-op when no logger is installed yet.
-pub fn set_debug_options(log_debug: bool, debug_console: bool) {
-    let (file_level, console_level) = levels(log_debug, debug_console);
+/// Called when the "Debug log" toggle changes in the settings sheet, so the
+/// change takes effect without a relaunch. No-op when no logger is installed
+/// yet. The console mirror is always `Debug` and is not touched here.
+pub fn set_debug_options(log_debug: bool) {
+    let file_level = levels(log_debug).0;
     if let Ok(mut current) = CURRENT.lock() {
         if let Some(sink) = current.as_mut() {
             sink.file_level.store(encode(file_level), Ordering::Relaxed);
-            sink.console_level
-                .store(encode(console_level), Ordering::Relaxed);
         }
     }
-    // The global gate must admit the max of both levels, or one sink starves the
-    // other (same invariant `init_logger` establishes).
-    log::set_max_level(std::cmp::max(file_level, console_level));
 }
 
 /// Creates this run's timestamped log file and installs the global logger.
 ///
 /// The file is `log_YYYY-MM-DD_HH-MM-SS.log` under `log_dir`; on a name clash a
-/// `_N` suffix is appended. The two flags are honoured independently
-/// ([`levels`]).
-pub fn init_logger(log_dir: &Path, log_debug: bool, debug_console: bool) -> Result<LogHandle> {
+/// `_N` suffix is appended. The file level honours `log_debug`; the console
+/// mirror is always `Debug` ([`levels`]).
+pub fn init_logger(log_dir: &Path, log_debug: bool) -> Result<LogHandle> {
     std::fs::create_dir_all(log_dir).map_err(|source| AppError::Io {
         context: "create log directory".to_string(),
         path: Some(log_dir.to_path_buf()),
@@ -259,22 +247,21 @@ pub fn init_logger(log_dir: &Path, log_debug: bool, debug_console: bool) -> Resu
             source,
         })?;
 
-    let (file_level, console_level) = levels(log_debug, debug_console);
+    let file_level = levels(log_debug).0;
 
     let sink = Arc::new(Sink {
         path: path.clone(),
         file: Mutex::new(Some(file)),
         file_level: AtomicU8::new(encode(file_level)),
-        console_level: AtomicU8::new(encode(console_level)),
     });
 
     INSTALL.call_once(|| {
         // `log` accepts at most one global logger; this install is best-effort.
         let _ = log::set_logger(&GLOBAL_LOGGER);
     });
-    // The global gate must admit the max of both levels, or one sink starves the
-    // other.
-    log::set_max_level(std::cmp::max(file_level, console_level));
+    // The console mirror is always Debug, so the global gate is always Debug
+    // (the file level never exceeds Debug).
+    log::set_max_level(LevelFilter::Debug);
 
     if let Ok(mut current) = CURRENT.lock() {
         *current = Some(Arc::clone(&sink));
@@ -512,12 +499,9 @@ mod tests {
     }
 
     #[test]
-    fn levels_map_the_two_flags_independently() {
-        assert_eq!(levels(false, false), (LevelFilter::Warn, LevelFilter::Off));
-        assert_eq!(levels(true, false), (LevelFilter::Debug, LevelFilter::Off));
-        // The console is DEBUG even though the file stays WARN.
-        assert_eq!(levels(false, true), (LevelFilter::Warn, LevelFilter::Debug));
-        assert_eq!(levels(true, true), (LevelFilter::Debug, LevelFilter::Debug));
+    fn levels_map_the_log_flag_with_a_fixed_debug_console() {
+        assert_eq!(levels(false), (LevelFilter::Warn, LevelFilter::Debug));
+        assert_eq!(levels(true), (LevelFilter::Debug, LevelFilter::Debug));
     }
 
     #[test]
@@ -525,8 +509,8 @@ mod tests {
         let _guard = log_lock();
         let dir = temp_log_dir("two_inits");
 
-        let first = init_logger(&dir, true, false).unwrap();
-        let second = init_logger(&dir, true, false).unwrap();
+        let first = init_logger(&dir, true).unwrap();
+        let second = init_logger(&dir, true).unwrap();
 
         assert_ne!(
             first.path, second.path,
@@ -593,8 +577,8 @@ mod tests {
         let _guard = log_lock();
         let dir = temp_log_dir("warn_only");
 
-        // The console flag is ON, but the file level must still be WARN.
-        let handle = init_logger(&dir, false, true).unwrap();
+        // The file level must be WARN when log_debug is false.
+        let handle = init_logger(&dir, false).unwrap();
         log::warn!(target: "src:func", "WARN marker line");
         log::info!(target: "src:func", "INFO marker line");
         log::debug!(target: "src:func", "DEBUG marker line");
@@ -624,7 +608,7 @@ mod tests {
         let _guard = log_lock();
         let dir = temp_log_dir("debug_on");
 
-        let handle = init_logger(&dir, true, false).unwrap();
+        let handle = init_logger(&dir, true).unwrap();
         log::info!(target: "src:func", "INFO marker line");
         log::debug!(target: "src:func", "DEBUG marker line");
         let path = handle.path.clone();
@@ -649,11 +633,11 @@ mod tests {
         let _guard = log_lock();
         let dir = temp_log_dir("live_switch");
 
-        let handle = init_logger(&dir, false, false).unwrap();
+        let handle = init_logger(&dir, false).unwrap();
         log::warn!(target: "src:func", "WARN before");
         log::debug!(target: "src:func", "DEBUG before");
 
-        set_debug_options(true, false);
+        set_debug_options(true);
         log::debug!(target: "src:func", "DEBUG after");
 
         let path = handle.path.clone();

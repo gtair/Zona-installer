@@ -138,12 +138,11 @@ fn start_run_logging(exe_dir: &Path, cli: DebugOptions) -> Option<crate::logging
     // top of them (either one enabling the feature keeps it on for this run).
     let settings = crate::settings::load(&paths::resolved_paths(&install_root).settings);
     let debug = merge_debug_options(cli, &settings);
-    if debug.debug_console {
-        // Best effort: bind stderr to a console before the sink mirrors records.
-        let _ = crate::win32::console::show_console();
-    }
+    // Allocate the single console (hidden unless requested) and route stderr into
+    // it, so showing it mid-run reveals the history logged while hidden.
+    let _ = crate::win32::console::init_console(debug.debug_console);
     let logs = paths::resolved_paths(&install_root).logs;
-    crate::logging::init_logger(&logs, debug.log_debug, debug.debug_console).ok()
+    crate::logging::init_logger(&logs, debug.log_debug).ok()
 }
 
 /// The effective debug toggles for a run: launch flags OR the persisted settings.

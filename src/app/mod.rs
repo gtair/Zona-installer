@@ -811,12 +811,8 @@ impl App {
     fn sync_debug(&self) {
         let log_debug = self.settings.log_debug || self.cli_debug.log_debug;
         let debug_console = self.settings.debug_console || self.cli_debug.debug_console;
-        logging::set_debug_options(log_debug, debug_console);
-        if debug_console {
-            let _ = crate::win32::console::show_console();
-        } else {
-            crate::win32::console::hide_console();
-        }
+        logging::set_debug_options(log_debug);
+        crate::win32::console::set_visible(debug_console);
     }
 
     /// Persists the settings, logging (not failing on) a save error.

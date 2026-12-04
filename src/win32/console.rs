@@ -1,4 +1,8 @@
-//! Win32 console allocation for the `debug_console` option.
+//! Win32 console for the `debug_console` option.
+//!
+//! A single console window is allocated at startup and kept for the process
+//! lifetime; the option only toggles its visibility. Log output always goes to
+//! the console, so showing it mid-run reveals the history logged while hidden.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -8,28 +12,35 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
-use windows_sys::Win32::System::Console::{AllocConsole, FreeConsole, SetStdHandle, STD_ERROR_HANDLE};
+use windows_sys::Win32::System::Console::{AllocConsole, GetConsoleWindow, SetStdHandle, STD_ERROR_HANDLE};
+use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOW};
 
 use crate::error::{AppError, Result};
 
-/// Whether this process allocated a console via [`show_console`]. [`hide_console`]
-/// only frees a console we created, never a parent terminal the process inherited.
+/// Whether this process allocated its own console via [`init_console`].
+/// [`set_visible`] only manipulates a console we allocated, never a parent
+/// terminal the process inherited.
 static ALLOCATED: AtomicBool = AtomicBool::new(false);
 
-/// Allocates a real Windows console window for this process and routes stderr
-/// into it, so the log mirror actually appears in the window.
+/// Allocates the single console window (once) and routes stderr into it, then
+/// sets its initial visibility.
 ///
-/// Idempotent: returns `Ok(())` if a console was created, or if the process
-/// already had one (`AllocConsole` reports `ERROR_ACCESS_DENIED` in that case,
-/// which is a success for this function). Any other `AllocConsole` failure is
-/// returned as [`AppError::Win32`].
-pub fn show_console() -> Result<()> {
-    // SAFETY: AllocConsole takes no arguments; it attaches a new console to the
-    // calling process, or fails if one is already attached.
+/// Idempotent: when a console already exists (a parent terminal) it is left
+/// alone and `visible` is ignored, so a developer's terminal window is never
+/// hidden. A fresh allocation is hidden immediately to avoid a flash, then shown
+/// only when `visible` is true.
+pub fn init_console(visible: bool) -> Result<()> {
+    if ALLOCATED.load(Ordering::Relaxed) {
+        set_visible(visible);
+        return Ok(());
+    }
+    // SAFETY: AllocConsole attaches a new console to the calling process, or
+    // fails if one is already attached.
     let ok = unsafe { AllocConsole() };
     if ok != 0 {
         ALLOCATED.store(true, Ordering::Relaxed);
         redirect_stderr();
+        set_window_visible(visible);
         return Ok(());
     }
     // SAFETY: GetLastError reads thread-local state only; it is read immediately
@@ -44,16 +55,28 @@ pub fn show_console() -> Result<()> {
     })
 }
 
-/// Frees a console this process allocated, closing its window.
+/// Shows or hides the console window allocated by [`init_console`].
 ///
-/// No-op when the process never allocated one (so a parent terminal console is
-/// left untouched).
-pub fn hide_console() {
-    if ALLOCATED.swap(false, Ordering::Relaxed) {
-        // SAFETY: FreeConsole detaches the console we allocated earlier.
-        unsafe {
-            FreeConsole();
-        }
+/// No-op when this process never allocated a console (it has a parent terminal,
+/// whose visibility is not ours to change).
+pub fn set_visible(visible: bool) {
+    if !ALLOCATED.load(Ordering::Relaxed) {
+        return;
+    }
+    set_window_visible(visible);
+}
+
+/// Shows/hides the current console window (no `ALLOCATED` guard).
+fn set_window_visible(visible: bool) {
+    // SAFETY: GetConsoleWindow returns the process's console window, or null when
+    // there is none (e.g. a redirected, windowless console).
+    let hwnd = unsafe { GetConsoleWindow() };
+    if hwnd.is_null() {
+        return;
+    }
+    // SAFETY: `hwnd` is the console window handle; `SW_SHOW`/`SW_HIDE` are valid.
+    unsafe {
+        ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE });
     }
 }
 
@@ -103,10 +126,10 @@ mod tests {
     }
 
     #[test]
-    fn show_console_is_ok_and_idempotent() {
-        // Whether the test harness already has a console or not, both paths are
-        // a success for `show_console`; the second call must match the first.
-        assert!(show_console().is_ok());
-        assert!(show_console().is_ok());
+    fn init_console_is_ok_and_idempotent() {
+        // Whether the test harness already has a console or not, both calls are a
+        // success; the second call must match the first.
+        assert!(init_console(false).is_ok());
+        assert!(init_console(false).is_ok());
     }
 }
