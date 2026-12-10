@@ -106,14 +106,10 @@ fn draw_bar(ui: &mut egui::Ui, row: &DownloadRow, bar_fraction: Option<f32>) {
     let fraction = bar_fraction.unwrap_or(0.0);
     match row.status {
         DownloadStatus::Queued => {
-            ui.add(egui::ProgressBar::new(0.0).text("Queued"));
+            empty_bar(ui, "Queued", false);
         }
         DownloadStatus::Checking => {
-            ui.add(
-                egui::ProgressBar::new(0.0)
-                    .animate(true)
-                    .text("Checking existing file..."),
-            );
+            empty_bar(ui, "Checking existing file...", true);
         }
         DownloadStatus::Downloading => {
             if let Some(progress) = &row.progress {
@@ -122,11 +118,7 @@ fn draw_bar(ui: &mut egui::Ui, row: &DownloadRow, bar_fraction: Option<f32>) {
                         .text(format!("{} / {}", progress.done, progress.total)),
                 );
             } else {
-                ui.add(
-                    egui::ProgressBar::new(fraction)
-                        .animate(true)
-                        .text("Downloading..."),
-                );
+                empty_bar(ui, "Downloading...", true);
             }
         }
         DownloadStatus::Verifying => {
@@ -152,6 +144,17 @@ fn draw_bar(ui: &mut egui::Ui, row: &DownloadRow, bar_fraction: Option<f32>) {
             ui.add(egui::ProgressBar::new(fraction).text("Failed"));
         }
     }
+}
+
+/// Draws an indeterminate bar (no progress yet) with its caption beside it
+/// instead of on it, so the caption stays readable over the dark track.
+fn empty_bar(ui: &mut egui::Ui, text: &str, animate: bool) {
+    ui.horizontal(|ui| {
+        ui.label(text);
+        let bar = egui::ProgressBar::new(0.0);
+        let bar = if animate { bar.animate(true) } else { bar };
+        ui.add_sized([ui.available_width(), ui.spacing().interact_size.y], bar);
+    });
 }
 
 fn draw_file_row(ui: &mut egui::Ui, row: &DownloadRow) {
@@ -237,7 +240,14 @@ fn draw_multipart_row(ui: &mut egui::Ui, stem: &str, parts: &[&DownloadRow]) {
         });
     });
 
-    ui.add(egui::ProgressBar::new(avg).text(bar_text));
+    match status {
+        DownloadStatus::Queued => empty_bar(ui, "Queued", false),
+        DownloadStatus::Checking => empty_bar(ui, "Checking...", true),
+        DownloadStatus::Verifying => empty_bar(ui, "Verifying...", true),
+        _ => {
+            ui.add(egui::ProgressBar::new(avg).text(bar_text));
+        }
+    }
 
     if is_open {
         ui.indent(("parts", stem), |ui| {

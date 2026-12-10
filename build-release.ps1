@@ -11,6 +11,7 @@ $Release = $false
 do {
     $buildType = Read-Host "Build type: d(ev) or r(elease) [d]"
     switch ($buildType.Trim().ToLowerInvariant()) {
+        ""  { $valid = $true }
         "d"  { $valid = $true }
         "dev" { $valid = $true }
         "r"  { $Release = $true; $valid = $true }

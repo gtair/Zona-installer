@@ -28,7 +28,11 @@ pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
     ui.vertical_centered(|ui| {
         ui.add_space(24.0);
 
-        ui.label(egui::RichText::new("S.T.A.L.K.E.R. Zona").size(32.0).strong());
+        ui.label(
+            egui::RichText::new("S.T.A.L.K.E.R. Zona")
+                .size(32.0)
+                .color(egui::Color32::WHITE),
+        );
         ui.label(egui::RichText::new("Choose what to launch").size(15.0).weak());
         ui.add_space(24.0);
 
