@@ -453,6 +453,14 @@ mod tests {
         Ok("Removed from Steam.".to_string())
     }
 
+    fn firewall_rules_absent() -> bool {
+        false
+    }
+
+    fn ok_set_firewall_rules(_app: &App, _enabled: bool) -> Result<()> {
+        Ok(())
+    }
+
     fn test_host() -> Host {
         Host {
             drives: one_drive,
@@ -470,6 +478,8 @@ mod tests {
             create_shortcut: ok_create_shortcut,
             add_to_steam: ok_add_to_steam,
             remove_from_steam: ok_remove_from_steam,
+            firewall_enabled: firewall_rules_absent,
+            set_firewall_enabled: ok_set_firewall_rules,
         }
     }
 

@@ -16,6 +16,8 @@ const REMOVE_KEY: &str = "__settings_remove_from_steam__";
 const DEBUG_CONSOLE_KEY: &str = "__settings_debug_console__";
 #[cfg(test)]
 const DEBUG_LOG_KEY: &str = "__settings_debug_log__";
+#[cfg(test)]
+const FIREWALL_KEY: &str = "__settings_firewall_rules__";
 
 /// Renders the settings as a right-hand sheet that slides over the launcher.
 ///
@@ -160,6 +162,24 @@ pub fn draw(ctx: &egui::Context, view: &ViewModel, events: &mut Vec<Event>) {
                 ui.separator();
                 ui.add_space(12.0);
 
+                section_header(ui, "Fixes");
+                ui.add_space(6.0);
+
+                let mut firewall = view.firewall_rules;
+                let firewall_checkbox = ui.checkbox(
+                    &mut firewall,
+                    "Add firewall rules for aria2c",
+                );
+                #[cfg(test)]
+                record_rect(FIREWALL_KEY, firewall_checkbox.rect, firewall_checkbox.enabled());
+                if firewall_checkbox.changed() {
+                    events.push(Event::ToggleFirewallRules { on: firewall });
+                }
+
+                ui.add_space(12.0);
+                ui.separator();
+                ui.add_space(12.0);
+
                 section_header(ui, "Debug");
                 ui.add_space(6.0);
 
@@ -248,6 +268,7 @@ mod tests {
             steam_status,
             debug_console: false,
             log_debug: false,
+            firewall_rules: false,
         }
     }
 
@@ -359,6 +380,8 @@ mod tests {
             "Steam integration",
             "Add to Steam",
             "Remove from Steam",
+            "Fixes",
+            "Add firewall rules for aria2c",
             "Debug",
             "Show console window",
             "Debug log output",
@@ -392,6 +415,10 @@ mod tests {
         assert_eq!(
             click(&ctx, &view, DEBUG_LOG_KEY),
             vec![Event::ToggleLogDebug { on: true }]
+        );
+        assert_eq!(
+            click(&ctx, &view, FIREWALL_KEY),
+            vec![Event::ToggleFirewallRules { on: true }]
         );
     }
 

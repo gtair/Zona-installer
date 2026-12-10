@@ -22,6 +22,7 @@ use crate::preflight::{self, DebugOptions, PreflightOutcome, SpawnOutcome};
 use crate::settings::Settings;
 use crate::steam;
 use crate::win32::drives;
+use crate::win32::firewall;
 use crate::win32::relocate::{self, RelocateOutcome};
 use crate::win32::shortcut::{self, ShortcutTarget};
 use crate::win32::taskbar;
@@ -244,6 +245,9 @@ pub struct ViewModel {
     pub debug_console: bool,
     /// Whether the "Debug log" setting is enabled.
     pub log_debug: bool,
+    /// Whether the aria2c Windows Firewall rules (inbound and outbound) are
+    /// present. Derived from the firewall, not persisted in settings.
+    pub firewall_rules: bool,
 }
 
 impl ViewModel {
@@ -264,6 +268,7 @@ impl ViewModel {
             steam_status: None,
             debug_console: false,
             log_debug: false,
+            firewall_rules: false,
         }
     }
 }
@@ -289,6 +294,11 @@ pub enum Event {
     },
     /// The "Debug log" checkbox in settings was toggled.
     ToggleLogDebug {
+        /// The new checkbox state.
+        on: bool,
+    },
+    /// The "Allow aria2c through the firewall" checkbox in settings was toggled.
+    ToggleFirewallRules {
         /// The new checkbox state.
         on: bool,
     },
@@ -381,6 +391,10 @@ pub(crate) struct Host {
     pub(crate) add_to_steam: fn(&App) -> Result<String>,
     /// Removes the launcher from Steam; returns a user-facing status message.
     pub(crate) remove_from_steam: fn(&App) -> Result<String>,
+    /// Whether the aria2c firewall rules are present.
+    pub(crate) firewall_enabled: fn() -> bool,
+    /// Adds or removes the aria2c firewall rules.
+    pub(crate) set_firewall_enabled: fn(&App, bool) -> Result<()>,
 }
 
 impl Host {
@@ -403,6 +417,8 @@ impl Host {
             create_shortcut: production_create_shortcut,
             add_to_steam: production_add_to_steam,
             remove_from_steam: production_remove_from_steam,
+            firewall_enabled: production_firewall_enabled,
+            set_firewall_enabled: production_set_firewall_enabled,
         }
     }
 }
@@ -673,6 +689,7 @@ impl App {
             }
             Event::ToggleDebugConsole { on } => self.toggle_debug_console(on),
             Event::ToggleLogDebug { on } => self.toggle_log_debug(on),
+            Event::ToggleFirewallRules { on } => self.toggle_firewall_rules(on),
             Event::CreateShortcut => self.create_shortcut(),
             Event::AddToSteam => self.add_to_steam(),
             Event::RemoveFromSteam => self.remove_from_steam(),
@@ -743,6 +760,7 @@ impl App {
         self.settings = (self.host.load_settings)(&self.install_root);
         self.view.debug_console = self.settings.debug_console;
         self.view.log_debug = self.settings.log_debug;
+        self.view.firewall_rules = (self.host.firewall_enabled)();
         if !self.settings.desktop_shortcut_created {
             match (self.host.create_shortcut)(self) {
                 Ok(()) => {
@@ -773,6 +791,9 @@ impl App {
         self.settings_open = true;
         self.view.settings_open = true;
         self.view.steam_status = None;
+        // Rules can change outside the app while the sheet is closed; reflect
+        // the actual state before showing the toggle.
+        self.view.firewall_rules = (self.host.firewall_enabled)();
     }
 
     /// `CloseSettings`: closes the settings window.
@@ -802,6 +823,21 @@ impl App {
         self.view.log_debug = on;
         self.sync_debug();
         self.save_settings();
+        Ok(())
+    }
+
+    /// `ToggleFirewallRules`: adds or removes the two aria2c rules. On a
+    /// failure (for example netsh refused, or not elevated) the checkbox is
+    /// left at the firewall's actual state so the UI does not claim a change
+    /// that did not happen.
+    fn toggle_firewall_rules(&mut self, on: bool) -> Result<()> {
+        if !self.settings_open {
+            return Ok(());
+        }
+        if let Err(error) = (self.host.set_firewall_enabled)(self, on) {
+            log::warn!(target: "app:firewall", "firewall rules change failed: {error}");
+        }
+        self.view.firewall_rules = (self.host.firewall_enabled)();
         Ok(())
     }
 
@@ -1525,6 +1561,18 @@ fn save_settings_to_root(install_root: &Path, settings: &Settings) -> Result<()>
     crate::settings::save(&paths::resolved_paths(install_root).settings, settings)
 }
 
+/// Production `firewall_enabled`: reads the firewall directly.
+fn production_firewall_enabled() -> bool {
+    firewall::enabled()
+}
+
+/// Production `set_firewall_enabled`: adds/removes the two aria2c rules,
+/// filtering on the bundled `dependencies\aria2c.exe`.
+fn production_set_firewall_enabled(app: &App, enabled: bool) -> Result<()> {
+    let aria2 = paths::resolved_paths(&app.install_root).deps.join("aria2c.exe");
+    firewall::set_enabled(&aria2, enabled)
+}
+
 /// Production `create_shortcut`: creates the desktop shortcut to this installer.
 fn production_create_shortcut(_app: &App) -> Result<()> {
     let exe = std::env::current_exe().map_err(|source| AppError::Io {
@@ -1594,7 +1642,7 @@ mod tests {
     use crate::paths::RootMode;
     use std::collections::BTreeMap;
     use std::sync::atomic::AtomicU64;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::sync::Mutex;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -1961,6 +2009,14 @@ mod tests {
         Ok("Removed from Steam.".to_string())
     }
 
+    fn firewall_rules_absent() -> bool {
+        false
+    }
+
+    fn ok_set_firewall_rules(_app: &App, _enabled: bool) -> Result<()> {
+        Ok(())
+    }
+
     fn test_host() -> Host {
         Host {
             drives: ok_drives,
@@ -1978,6 +2034,8 @@ mod tests {
             create_shortcut: ok_create_shortcut,
             add_to_steam: ok_add_to_steam,
             remove_from_steam: ok_remove_from_steam,
+            firewall_enabled: firewall_rules_absent,
+            set_firewall_enabled: ok_set_firewall_rules,
         }
     }
 
@@ -2969,6 +3027,86 @@ mod tests {
         assert!(last.debug_console, "debug_console must be persisted");
         assert!(last.log_debug, "log_debug must be persisted");
 
+        cleanup(&root);
+    }
+
+    /// Toggling the firewall checkbox drives the seam and re-reads the actual
+    /// firewall state (so a failed change snaps the checkbox back).
+    #[test]
+    fn toggling_firewall_rules_drives_the_seam_and_rereads_state() {
+        let root = unique_temp_dir("firewall_toggle");
+        static LAST_ENABLED: Mutex<Option<bool>> = Mutex::new(None);
+        *LAST_ENABLED.lock().expect("lock") = None;
+
+        let mut host = test_host();
+        host.set_firewall_enabled = |_app, enabled| {
+            *LAST_ENABLED.lock().expect("lock") = Some(enabled);
+            Ok(())
+        };
+        // Simulate the firewall actually reflecting the change.
+        static RULES: AtomicBool = AtomicBool::new(false);
+        RULES.store(false, Ordering::SeqCst);
+        host.firewall_enabled = || RULES.load(Ordering::SeqCst);
+
+        let mut app = App::bootstrap(outcome(false, root.clone()), host).expect("bootstrap");
+        app.handle(Event::OpenSettings).expect("open settings");
+        assert!(!app.view_model().firewall_rules);
+
+        // Enabling forwards `on: true` and the view re-reads the (now true) state.
+        RULES.store(true, Ordering::SeqCst);
+        app.handle(Event::ToggleFirewallRules { on: true }).expect("enable");
+        assert_eq!(*LAST_ENABLED.lock().expect("lock"), Some(true));
+        assert!(app.view_model().firewall_rules);
+
+        // Disabling forwards `on: false`.
+        RULES.store(false, Ordering::SeqCst);
+        app.handle(Event::ToggleFirewallRules { on: false }).expect("disable");
+        assert_eq!(*LAST_ENABLED.lock().expect("lock"), Some(false));
+        assert!(!app.view_model().firewall_rules);
+
+        cleanup(&root);
+    }
+
+    /// A failed firewall change is non-fatal and leaves the checkbox at the
+    /// firewall's actual state.
+    #[test]
+    fn a_failed_firewall_change_is_non_fatal() {
+        let root = unique_temp_dir("firewall_fail");
+        let mut host = test_host();
+        host.set_firewall_enabled = |_app, _enabled| {
+            Err(AppError::Io {
+                context: "netsh add rule".to_string(),
+                path: None,
+                source: std::io::Error::other("elevation required"),
+            })
+        };
+        host.firewall_enabled = || false;
+
+        let mut app = App::bootstrap(outcome(false, root.clone()), host).expect("bootstrap");
+        app.handle(Event::OpenSettings).expect("open settings");
+
+        app.handle(Event::ToggleFirewallRules { on: true }).expect("non-fatal");
+        assert!(!app.view_model().firewall_rules);
+        assert!(matches!(app.view_model().phase, Phase::Launcher { .. }));
+        cleanup(&root);
+    }
+
+    /// Firewall toggles are no-ops while the settings sheet is closed.
+    #[test]
+    fn firewall_toggles_are_noops_when_settings_are_closed() {
+        let root = unique_temp_dir("firewall_closed");
+        static CALLED: AtomicBool = AtomicBool::new(false);
+        CALLED.store(false, Ordering::SeqCst);
+
+        let mut host = test_host();
+        host.set_firewall_enabled = |_app, _enabled| {
+            CALLED.store(true, Ordering::SeqCst);
+            Ok(())
+        };
+
+        let mut app = App::bootstrap(outcome(false, root.clone()), host).expect("bootstrap");
+        app.handle(Event::ToggleFirewallRules { on: true }).expect("noop");
+        assert!(!CALLED.load(Ordering::SeqCst));
         cleanup(&root);
     }
 

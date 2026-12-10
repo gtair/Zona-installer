@@ -136,6 +136,7 @@ mod tests {
             steam_status: None,
             debug_console: false,
             log_debug: false,
+            firewall_rules: false,
         }
     }
 

@@ -2,6 +2,7 @@
 
 pub mod console;
 pub mod drives;
+pub mod firewall;
 pub mod job;
 pub mod messagebox;
 pub mod process;
