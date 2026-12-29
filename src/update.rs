@@ -41,7 +41,7 @@ pub fn is_newer(tag: &str, current: &str) -> bool {
 /// Numeric segments compare numerically (`0.2` > `0.10`); a missing trailing
 /// segment counts as `0` (`1.0` == `1.0.0`); a non-numeric segment falls back to
 /// lexical comparison.
-fn compare_versions(a: &str, b: &str) -> Ordering {
+pub(crate) fn compare_versions(a: &str, b: &str) -> Ordering {
     let mut a = a.split('.');
     let mut b = b.split('.');
     loop {

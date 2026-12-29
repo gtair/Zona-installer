@@ -18,3 +18,4 @@ pub mod template;
 pub mod toolout;
 pub mod update;
 pub mod win32;
+pub mod zona_version;

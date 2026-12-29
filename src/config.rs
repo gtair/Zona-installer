@@ -20,10 +20,19 @@ pub struct Asset {
     pub file: String,
     /// Direct download URL.
     pub url: String,
-    /// Expected SHA-256, hex; compared case-insensitively.
+    /// Expected SHA-256, hex; compared case-insensitively. Empty (or absent)
+    /// disables verification for this asset.
+    #[serde(default)]
     pub sha256: String,
     /// Gating selector: the id(s) that make this asset required.
     pub choice: ChoiceSpec,
+}
+
+impl Asset {
+    /// Whether this asset carries an expected SHA-256 to verify against.
+    pub fn has_hash(&self) -> bool {
+        !self.sha256.is_empty()
+    }
 }
 
 /// One node of the recursive choice tree.
@@ -35,9 +44,60 @@ pub struct ChoiceNode {
     pub label: String,
     /// UI help text.
     pub description: String,
+    /// Version gate: when present the node (and its subtree) is shown only
+    /// when the detected installed Zona version matches.
+    #[serde(default)]
+    pub when: Option<VersionGate>,
     /// Nested options; empty means this node is a leaf.
     #[serde(default)]
     pub choices: Vec<ChoiceNode>,
+}
+
+/// A version gate on a choice node.
+///
+/// Deserialized from a YAML scalar: `none`, `latest`, `outdated`, or an exact
+/// version string like `"1.38"`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VersionGate {
+    /// Shown only when no Zona is installed.
+    None,
+    /// Shown only when the installed version equals `latest_zona_version`.
+    Latest,
+    /// Shown only when the installed version is older than `latest_zona_version`.
+    Outdated,
+    /// Shown only when the installed version equals this exact version.
+    Exact(String),
+}
+
+impl<'de> Deserialize<'de> for VersionGate {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let text = String::deserialize(deserializer)?;
+        parse_version_gate(&text).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "invalid 'when' value '{text}': expected none, latest, outdated, or a version"
+            ))
+        })
+    }
+}
+
+fn parse_version_gate(text: &str) -> Option<VersionGate> {
+    let trimmed = text.trim();
+    if trimmed.eq_ignore_ascii_case("none") {
+        return Some(VersionGate::None);
+    }
+    if trimmed.eq_ignore_ascii_case("latest") {
+        return Some(VersionGate::Latest);
+    }
+    if trimmed.eq_ignore_ascii_case("outdated") {
+        return Some(VersionGate::Outdated);
+    }
+    if crate::zona_version::is_version_token(trimmed) {
+        return Some(VersionGate::Exact(trimmed.to_string()));
+    }
+    None
 }
 
 /// A gating selector: one id or several.
@@ -127,6 +187,10 @@ pub struct Config {
     /// from. Absent falls back to the compiled-in default.
     #[serde(default)]
     pub github_repo: Option<String>,
+    /// The newest Zona modpack version this build knows (e.g. `"1.38.5"`),
+    /// used by the version-gated choices and the launcher update prompt.
+    #[serde(default)]
+    pub latest_zona_version: Option<String>,
     /// Recursive user-selectable option tree.
     #[serde(default)]
     pub choices: Vec<ChoiceNode>,
@@ -196,12 +260,36 @@ fn validate(config: &Config) -> Result<()> {
         )));
     }
 
+    if let Some(latest) = &config.latest_zona_version {
+        if !crate::zona_version::is_version_token(latest.trim()) {
+            return Err(invalid(format!(
+                "latest_zona_version '{latest}' is not a version like \"1.38.5\""
+            )));
+        }
+    }
+
     let mut choice_ids = HashSet::new();
     collect_choice_ids(&config.choices, &mut choice_ids)?;
+    validate_choice_gates(&config.choices, config.latest_zona_version.is_some())?;
 
     validate_assets(config, &choice_ids)?;
     for step in &config.steps {
         validate_step(step, &choice_ids)?;
+    }
+    Ok(())
+}
+
+/// Checks that every `when` gate has a `latest_zona_version` to compare
+/// against.
+fn validate_choice_gates(nodes: &[ChoiceNode], has_latest: bool) -> Result<()> {
+    for node in nodes {
+        if node.when.is_some() && !has_latest {
+            return Err(invalid(format!(
+                "choice '{}': 'when' requires the top-level 'latest_zona_version'",
+                node.id
+            )));
+        }
+        validate_choice_gates(&node.choices, has_latest)?;
     }
     Ok(())
 }
@@ -270,11 +358,12 @@ fn validate_assets(config: &Config, ids: &HashSet<&str>) -> Result<()> {
         if asset.url.trim().is_empty() {
             return Err(invalid(format!("{owner}: 'url' is empty")));
         }
-        if asset.sha256.len() != SHA256_HEX_LEN
-            || !asset.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        if !asset.sha256.is_empty()
+            && (asset.sha256.len() != SHA256_HEX_LEN
+                || !asset.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()))
         {
             return Err(invalid(format!(
-                "{owner}: 'sha256' must be {SHA256_HEX_LEN} hex characters"
+                "{owner}: 'sha256' must be {SHA256_HEX_LEN} hex characters or empty"
             )));
         }
         validate_choice_spec(&owner, &asset.choice, ids)?;
@@ -509,6 +598,241 @@ steps:
     target: "../anomaly"
     from: ["Bhs Hud"]
 "#;
+
+    #[test]
+    fn shipped_config_parses_and_validates() {
+        let config = parse_config(include_str!("../dependencies/config.yaml"))
+            .expect("dependencies/config.yaml must parse and validate");
+        assert!(!config.choices.is_empty());
+        assert!(!config.assets.is_empty());
+        assert!(!config.steps.is_empty());
+    }
+
+    /// Ids under a branch whose `when` is an exact version gate (the legacy
+    /// paths), including the branch itself and its descendants.
+    fn legacy_ids(nodes: &[ChoiceNode]) -> std::collections::HashSet<String> {
+        fn collect(node: &ChoiceNode, out: &mut std::collections::HashSet<String>) {
+            out.insert(node.id.clone());
+            for child in &node.choices {
+                collect(child, out);
+            }
+        }
+        let mut out = std::collections::HashSet::new();
+        for node in nodes {
+            if matches!(node.when, Some(VersionGate::Exact(_))) {
+                collect(node, &mut out);
+            }
+        }
+        out
+    }
+
+    fn selector_ids(spec: &ChoiceSpec) -> Vec<&str> {
+        match spec {
+            ChoiceSpec::One(id) => vec![id.as_str()],
+            ChoiceSpec::Many(ids) => ids.iter().map(String::as_str).collect(),
+        }
+    }
+
+    /// Profile names referenced by a step (template replacements and targets).
+    fn step_profile_names(step: &Step) -> Vec<&str> {
+        let mut names = Vec::new();
+        if let Some(target) = &step.target {
+            if let Some(name) = target.strip_prefix("../mo2/profiles/") {
+                names.push(name.split('/').next().unwrap_or(name));
+            }
+        }
+        if let Some(replacements) = &step.replacements {
+            if let Some(name) = replacements.get("PROFILE_NAME") {
+                names.push(name.as_str());
+            }
+        }
+        names
+    }
+
+    #[test]
+    fn shipped_config_profile_names_match_latest_and_stay_isolated_from_legacy() {
+        let config = parse_config(include_str!("../dependencies/config.yaml"))
+            .expect("dependencies/config.yaml must parse and validate");
+        let latest = config
+            .latest_zona_version
+            .as_deref()
+            .expect("config.yaml must set latest_zona_version");
+        let legacy = legacy_ids(&config.choices);
+
+        assert!(
+            !legacy.is_empty(),
+            "the legacy update_graphics branch must be version-gated"
+        );
+
+        for asset in &config.assets {
+            let ids = selector_ids(&asset.choice);
+            let legacy_refs = ids.iter().filter(|id| legacy.contains(**id)).count();
+            assert!(
+                legacy_refs == 0 || legacy_refs == ids.len(),
+                "asset '{}' mixes legacy and current choice ids: {ids:?}",
+                asset.id
+            );
+        }
+        for step in &config.steps {
+            let ids: Vec<&str> = step.choice.as_ref().map(selector_ids).unwrap_or_default();
+            let legacy_refs = ids.iter().filter(|id| legacy.contains(**id)).count();
+            assert!(
+                legacy_refs == 0 || legacy_refs == ids.len(),
+                "step '{}' mixes legacy and current choice ids: {ids:?}",
+                step.name
+            );
+            let is_legacy = legacy_refs > 0;
+            for name in step_profile_names(step) {
+                if is_legacy {
+                    assert!(
+                        name.starts_with("ZONA V1.38 "),
+                        "legacy step '{}' names a non-legacy profile: {name}",
+                        step.name
+                    );
+                } else {
+                    assert!(
+                        name.starts_with(&format!("ZONA V{latest} ")),
+                        "step '{}' names a profile that is not latest v{latest}: {name}",
+                        step.name
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shipped_config_gates_select_the_expected_branches_and_steps() {
+        let config = parse_config(include_str!("../dependencies/config.yaml"))
+            .expect("dependencies/config.yaml must parse and validate");
+        let latest = config
+            .latest_zona_version
+            .as_deref()
+            .expect("config.yaml must set latest_zona_version");
+        let top_ids = |installed: Option<&str>| -> Vec<String> {
+            crate::zona_version::filter_choices(&config.choices, installed, latest)
+                .iter()
+                .map(|node| node.id.clone())
+                .collect()
+        };
+        assert_eq!(top_ids(None), vec!["install_zona"]);
+        assert_eq!(
+            top_ids(Some("1.38")),
+            vec!["update_graphics_legacy", "update_zona"]
+        );
+        assert_eq!(top_ids(Some(latest)), vec!["update_graphics"]);
+
+        let step_names = |ids: &[&str]| -> Vec<String> {
+            let selected: std::collections::HashSet<ChoiceId> =
+                ids.iter().map(|id| (*id).to_string()).collect();
+            crate::gating::needed_steps(&config, &selected)
+                .into_iter()
+                .map(|step| step.name.clone())
+                .collect()
+        };
+
+        let legacy = step_names(&[
+            "update_graphics_legacy",
+            "legacy_sss23",
+            "legacy_sss23_bhs_hud",
+        ]);
+        assert!(legacy.contains(&"drop_in_profiles_v138".to_string()));
+        assert!(legacy.contains(&"correct_modlist_v138".to_string()));
+        assert!(legacy.contains(&"install_selected_settings_bhs_hud_v138".to_string()));
+        assert!(!legacy.contains(&"drop_in_profiles".to_string()));
+        assert!(!legacy.contains(&"install_user_settings_axr_options".to_string()));
+
+        let latest_graphics = step_names(&["update_graphics", "sss24", "sss24_bhs_hud"]);
+        assert!(latest_graphics.contains(&"drop_in_profiles".to_string()));
+        assert!(latest_graphics.contains(&"install_bin_sss24".to_string()));
+        assert!(latest_graphics.contains(&"install_user_settings_axr_options".to_string()));
+        assert!(!latest_graphics.contains(&"drop_in_profiles_v138".to_string()));
+
+        let update_zona = step_names(&["update_zona", "sss21", "sss21_clean_hud"]);
+        assert!(update_zona.contains(&"delete_old_zona".to_string()));
+        assert!(update_zona.contains(&"install_zona".to_string()));
+        assert!(update_zona.contains(&"install_bin_sss21".to_string()));
+        assert!(update_zona.contains(&"install_user_settings_user_ltx".to_string()));
+        assert!(!update_zona.contains(&"drop_in_profiles_v138".to_string()));
+    }
+
+    #[test]
+    fn parses_version_gates_on_choice_nodes() {
+        let yaml = r#"
+version: 1
+latest_zona_version: "1.38.5"
+choices:
+  - id: install_zona
+    label: A
+    description: d
+    when: none
+    choices:
+      - id: leaf
+        label: L
+        description: d
+  - id: update_graphics
+    label: B
+    description: d
+    when: latest
+    choices:
+      - id: leaf
+        label: L
+        description: d
+  - id: update_zona
+    label: C
+    description: d
+    when: outdated
+    choices:
+      - id: leaf
+        label: L
+        description: d
+  - id: update_graphics_legacy
+    label: D
+    description: d
+    when: "1.38"
+    choices:
+      - id: leaf
+        label: L
+        description: d
+"#;
+        let config = parse_config(yaml).expect("version gates parse");
+        assert_eq!(config.latest_zona_version.as_deref(), Some("1.38.5"));
+        let gates: Vec<Option<VersionGate>> = config
+            .choices
+            .iter()
+            .map(|node| node.when.clone())
+            .collect();
+        assert_eq!(
+            gates,
+            vec![
+                Some(VersionGate::None),
+                Some(VersionGate::Latest),
+                Some(VersionGate::Outdated),
+                Some(VersionGate::Exact("1.38".to_string())),
+            ]
+        );
+        assert_eq!(config.choices[0].choices[0].when, None);
+    }
+
+    #[test]
+    fn rejects_an_invalid_version_gate() {
+        let yaml = "version: 1\nlatest_zona_version: \"1.38.5\"\nchoices:\n  - id: a\n    label: A\n    description: d\n    when: banana\n";
+        expect_config_error(yaml, "invalid 'when'");
+    }
+
+    #[test]
+    fn rejects_version_gates_without_latest_zona_version() {
+        let yaml =
+            "version: 1\nchoices:\n  - id: a\n    label: A\n    description: d\n    when: latest\n";
+        expect_config_error(yaml, "latest_zona_version");
+    }
+
+    #[test]
+    fn rejects_a_malformed_latest_zona_version() {
+        expect_config_error(
+            "version: 1\nlatest_zona_version: latest\n",
+            "latest_zona_version",
+        );
+    }
 
     #[test]
     fn parses_full_inline_config() {
@@ -817,6 +1141,17 @@ steps:
             )),
             "already downloads",
         );
+    }
+
+    #[test]
+    fn accepts_assets_without_a_sha256() {
+        let yaml = "version: 1\nassets:\n  - id: a\n    file: a.bin\n    url: https://e/a.bin\n    choice: base\n";
+        let config = parse_config(yaml).expect("a missing sha256 is allowed");
+        assert!(!config.assets[0].has_hash());
+
+        let yaml = "version: 1\nassets:\n  - id: a\n    file: a.bin\n    url: https://e/a.bin\n    sha256: \"\"\n    choice: base\n";
+        let config = parse_config(yaml).expect("an empty sha256 is allowed");
+        assert!(!config.assets[0].has_hash());
     }
 
     #[test]

@@ -83,6 +83,7 @@ mod tests {
             version: 1,
             current_version: None,
             github_repo: None,
+            latest_zona_version: None,
             choices: Vec::new(),
             assets,
             steps,
