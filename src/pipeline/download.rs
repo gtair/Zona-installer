@@ -182,8 +182,13 @@ pub fn download_all_with(
                         index + 1,
                         asset.file
                     )));
-                    let actual = sha256_file(mpath)?;
-                    if hex_eq(&actual, &asset.sha256) {
+                    let matches = if asset.has_hash() {
+                        let actual = sha256_file(mpath)?;
+                        hex_eq(&actual, &asset.sha256)
+                    } else {
+                        true
+                    };
+                    if matches {
                         let _ = std::fs::rename(mpath, &path);
                     }
                 }
@@ -200,11 +205,16 @@ pub fn download_all_with(
                 index + 1,
                 asset.file
             )));
-            let actual = sha256_file(&path)?;
-            if hex_eq(&actual, &asset.sha256) {
+            let matches = if asset.has_hash() {
+                let actual = sha256_file(&path)?;
+                hex_eq(&actual, &asset.sha256)
+            } else {
+                true
+            };
+            if matches {
                 log::debug!(
                     target: "pipeline:download_all_with",
-                    "skip {}: existing file matches its hash",
+                    "skip {}: existing file is accepted",
                     asset.file,
                 );
                 let size_str = std::fs::metadata(&path)
@@ -289,32 +299,41 @@ pub fn download_all_with(
             index + 1,
             asset.file
         )));
-        let actual = match sha256_file(&path) {
-            Ok(hash) => hash,
-            Err(e) => {
+        if asset.has_hash() {
+            let actual = match sha256_file(&path) {
+                Ok(hash) => hash,
+                Err(e) => {
+                    on_update(DownloadUpdate::FileStatus {
+                        file: asset.file.clone(),
+                        status: DownloadStatus::Failed,
+                    });
+                    return Err(e);
+                }
+            };
+            if !hex_eq(&actual, &asset.sha256) {
+                log::debug!(
+                    target: "pipeline:download_all_with",
+                    "hash mismatch for {}",
+                    asset.file,
+                );
                 on_update(DownloadUpdate::FileStatus {
                     file: asset.file.clone(),
                     status: DownloadStatus::Failed,
                 });
-                return Err(e);
+                return Err(AppError::HashMismatch {
+                    asset_id: asset.id.clone(),
+                    path,
+                    expected: asset.sha256.clone(),
+                    actual,
+                });
             }
-        };
-        if !hex_eq(&actual, &asset.sha256) {
+            log::debug!(target: "pipeline:download_all_with", "hash ok: {}", asset.file);
+        } else {
             log::debug!(
                 target: "pipeline:download_all_with",
-                "hash mismatch for {}",
+                "no hash for {}; skipping verification",
                 asset.file,
             );
-            on_update(DownloadUpdate::FileStatus {
-                file: asset.file.clone(),
-                status: DownloadStatus::Failed,
-            });
-            return Err(AppError::HashMismatch {
-                asset_id: asset.id.clone(),
-                path,
-                expected: asset.sha256.clone(),
-                actual,
-            });
         }
         let size_str = std::fs::metadata(&path)
             .map(|m| format_bytes(m.len()))
@@ -329,7 +348,6 @@ pub fn download_all_with(
             file: asset.file.clone(),
             status: DownloadStatus::Completed,
         });
-        log::debug!(target: "pipeline:download_all_with", "hash ok: {}", asset.file);
     }
 
     Ok(())
@@ -580,6 +598,75 @@ mod tests {
             }
             other => panic!("expected a Tool error, got {other:?}"),
         }
+
+        cleanup(&root);
+    }
+
+    #[test]
+    fn an_asset_without_a_hash_is_downloaded_without_verification() {
+        let root = temp_root("no_hash");
+        let install_root = root.join("installer");
+        let downloads = install_root.join("downloads");
+        std::fs::create_dir_all(&downloads).expect("create downloads dir");
+
+        let asset_no_hash = asset(
+            "no_hash",
+            "no_hash.bin",
+            "https://example.com/no_hash.bin",
+            "",
+        );
+        let assets = [&asset_no_hash];
+
+        let mut runner = FakeRunner::new(0);
+        runner
+            .writes
+            .push((downloads.join("no_hash.bin"), b"whatever bytes".to_vec()));
+
+        download_all_with(
+            &install_root,
+            &assets,
+            &runner,
+            Path::new("aria2c.exe"),
+            &mut |_| {},
+        )
+        .expect("an asset without a hash must not be verified");
+
+        assert_eq!(*runner.calls.borrow(), 1, "the asset must be fetched");
+
+        cleanup(&root);
+    }
+
+    #[test]
+    fn an_existing_file_without_a_hash_is_accepted_and_skipped() {
+        let root = temp_root("no_hash_existing");
+        let install_root = root.join("installer");
+        let downloads = install_root.join("downloads");
+        std::fs::create_dir_all(&downloads).expect("create downloads dir");
+        std::fs::write(downloads.join("no_hash.bin"), b"whatever bytes").expect("write file");
+
+        let asset_no_hash = asset(
+            "no_hash",
+            "no_hash.bin",
+            "https://example.com/no_hash.bin",
+            "",
+        );
+        let assets = [&asset_no_hash];
+        let runner = FakeRunner::new(0);
+
+        download_all_with(
+            &install_root,
+            &assets,
+            &runner,
+            Path::new("aria2c.exe"),
+            &mut |_| {},
+        )
+        .expect("an existing file without a hash must be accepted");
+
+        assert_eq!(
+            *runner.calls.borrow(),
+            0,
+            "no aria2c run for an accepted existing file"
+        );
 
         cleanup(&root);
     }

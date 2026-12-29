@@ -55,7 +55,7 @@ pub fn build_input_file(assets: &[&Asset], downloads_dir: &Path) -> String {
         // aria2's per-URI checksum option is intended for HTTP/FTP downloads.
         // BitTorrent verifies pieces itself; pipeline::download performs the
         // authoritative SHA-256 check after either transfer type completes.
-        if !asset.url.starts_with("magnet:?") {
+        if !asset.url.starts_with("magnet:?") && asset.has_hash() {
             out.push_str(OPTION_INDENT);
             out.push_str("checksum=sha-256=");
             out.push_str(&asset.sha256.to_ascii_lowercase());
@@ -367,6 +367,26 @@ mod tests {
         assert!(!magnet_block.contains("checksum=sha-256="));
         // The derived GIDs are the 16-hex stable ids.
         assert!(input.contains(&format!("gid={}", gid_for("download_zona_1"))));
+    }
+
+    #[test]
+    fn an_asset_without_a_hash_gets_no_checksum_option() {
+        let downloads = PathBuf::from(r"C:\Zona\installer\downloads");
+        let assets = [asset(
+            "download_zona_1",
+            "zona_multipart.7z.001",
+            "https://example.com/zona_multipart.7z.001",
+            "",
+        )];
+        let refs: Vec<&Asset> = assets.iter().collect();
+
+        let input = build_input_file(&refs, &downloads);
+
+        assert!(input.contains("out=zona_multipart.7z.001"));
+        assert!(
+            !input.contains("checksum=sha-256="),
+            "no checksum line when the asset has no hash:\n{input}"
+        );
     }
 
     #[test]
