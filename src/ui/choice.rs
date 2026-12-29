@@ -171,6 +171,7 @@ mod tests {
             id: id.to_string(),
             label: label.to_string(),
             description: String::new(),
+            when: None,
             choices: children,
         }
     }
@@ -225,6 +226,9 @@ mod tests {
             debug_console: false,
             log_debug: false,
             firewall_rules: false,
+            installed_zona_version: None,
+            latest_zona_version: None,
+            zona_update_available: false,
         }
     }
 

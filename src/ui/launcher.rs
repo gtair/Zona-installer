@@ -12,6 +12,8 @@ const MO2_KEY: &str = "__launcher_mo2__";
 const ZONA_KEY: &str = "__launcher_zona__";
 #[cfg(test)]
 const SETTINGS_KEY: &str = "__launcher_settings__";
+#[cfg(test)]
+const UPDATE_KEY: &str = "__launcher_update__";
 
 /// Renders the launcher screen, or nothing for a phase it does not own.
 pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
@@ -72,9 +74,40 @@ pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
                     .weak(),
             );
         }
+
+        if view.zona_update_available {
+            ui.add_space(16.0);
+            ui.label(
+                egui::RichText::new(zona_update_message(view))
+                    .size(12.0)
+                    .weak(),
+            );
+            ui.add_space(6.0);
+            let update = ui.add(egui::Button::new("Update Zona").min_size(egui::vec2(180.0, 34.0)));
+            #[cfg(test)]
+            record_rect(UPDATE_KEY, update.rect, update.enabled());
+            if update.clicked() {
+                events.push(Event::StartZonaUpdate);
+            }
+        }
     });
 
     draw_settings_gear(ui, events);
+}
+
+/// The text shown on the launcher when a newer Zona is installed than
+/// `latest_zona_version` knows about.
+fn zona_update_message(view: &ViewModel) -> String {
+    match (
+        view.installed_zona_version.as_deref(),
+        view.latest_zona_version.as_deref(),
+    ) {
+        (Some(installed), Some(latest)) => format!(
+            "Zona v{latest} is available (you have v{installed})."
+        ),
+        (None, Some(latest)) => format!("Zona v{latest} is available."),
+        _ => String::new(),
+    }
 }
 
 fn draw_settings_gear(ui: &mut egui::Ui, events: &mut Vec<Event>) {
@@ -190,6 +223,9 @@ mod tests {
             debug_console: false,
             log_debug: false,
             firewall_rules: false,
+            installed_zona_version: None,
+            latest_zona_version: None,
+            zona_update_available: false,
         }
     }
 
@@ -312,6 +348,38 @@ mod tests {
         assert_eq!(click(&ctx, &view, MO2_KEY), vec![Event::LaunchMo2]);
         assert_eq!(click(&ctx, &view, ZONA_KEY), vec![Event::LaunchZona]);
         assert_eq!(click(&ctx, &view, SETTINGS_KEY), vec![Event::OpenSettings]);
+    }
+
+    fn update_view(installed: &str, latest: &str) -> ViewModel {
+        ViewModel {
+            installed_zona_version: Some(installed.to_string()),
+            latest_zona_version: Some(latest.to_string()),
+            zona_update_available: true,
+            ..view(true)
+        }
+    }
+
+    #[test]
+    fn launcher_shows_the_update_prompt_only_when_available() {
+        let ctx = egui::Context::default();
+        draw_frame(&ctx, &view(true), Vec::new());
+        assert!(
+            !recorded().iter().any(|(id, _, _)| id == UPDATE_KEY),
+            "no update button without an available update"
+        );
+
+        let update = update_view("1.38", "1.38.5");
+        draw_frame(&ctx, &update, Vec::new());
+        let ids: Vec<String> = recorded().into_iter().map(|(id, _, _)| id).collect();
+        assert!(
+            ids.contains(&UPDATE_KEY.to_string()),
+            "the update button must be shown: {ids:?}"
+        );
+
+        assert_eq!(
+            click(&ctx, &update, UPDATE_KEY),
+            vec![Event::StartZonaUpdate]
+        );
     }
 
     #[test]

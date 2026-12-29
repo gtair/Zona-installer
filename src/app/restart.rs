@@ -66,6 +66,7 @@ mod tests {
             id: id.to_string(),
             label: id.to_string(),
             description: String::new(),
+            when: None,
             choices: children,
         }
     }
@@ -95,6 +96,7 @@ mod tests {
             version: 1,
             current_version: None,
             github_repo: None,
+            latest_zona_version: None,
             choices: vec![node(
                 "install_zona",
                 vec![node("sss23", vec![leaf("bhs_hud")])],
@@ -205,10 +207,15 @@ mod tests {
 
     /// A host whose restart seam is the REAL [`restart_install`] under test and
     /// whose install seam is overridden per test (canned worker, no pipeline).
+    fn no_installed_zona(_root: &Path) -> Option<String> {
+        None
+    }
+
     fn test_host() -> Host {
         Host {
             drives: ok_drives,
             load_config,
+            installed_zona: no_installed_zona,
             relocate: never_relocate,
             spawn_relocated_copy: noop_spawn,
             start_download: ok_download,

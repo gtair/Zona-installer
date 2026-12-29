@@ -26,6 +26,7 @@ use crate::win32::firewall;
 use crate::win32::relocate::{self, RelocateOutcome};
 use crate::win32::shortcut::{self, ShortcutTarget};
 use crate::win32::taskbar;
+use crate::zona_version;
 
 /// One of the optional post-install actions on the finish screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -248,6 +249,13 @@ pub struct ViewModel {
     /// Whether the aria2c Windows Firewall rules (inbound and outbound) are
     /// present. Derived from the firewall, not persisted in settings.
     pub firewall_rules: bool,
+    /// The detected installed Zona version, when a Zona profile was found.
+    pub installed_zona_version: Option<String>,
+    /// The newest Zona version this build knows (`latest_zona_version`).
+    pub latest_zona_version: Option<String>,
+    /// Whether the installed Zona is older than `latest_zona_version`; drives
+    /// the launcher update prompt.
+    pub zona_update_available: bool,
 }
 
 impl ViewModel {
@@ -269,6 +277,9 @@ impl ViewModel {
             debug_console: false,
             log_debug: false,
             firewall_rules: false,
+            installed_zona_version: None,
+            latest_zona_version: None,
+            zona_update_available: false,
         }
     }
 }
@@ -344,6 +355,8 @@ pub enum Event {
     },
     /// The user opened the settings window from the launcher.
     OpenSettings,
+    /// The user clicked the launcher's Zona update prompt.
+    StartZonaUpdate,
     /// The user asked to restart the install from scratch.
     RestartInstall,
     /// The user pressed Finish (Screen 4).
@@ -362,6 +375,8 @@ pub(crate) struct Host {
     pub(crate) drives: fn() -> Result<Vec<String>>,
     /// Loads and parses `dependencies\config.yaml` under an install root.
     pub(crate) load_config: fn(&Path) -> Result<Config>,
+    /// Detects the installed Zona version under an install root.
+    pub(crate) installed_zona: fn(&Path) -> Option<String>,
     /// Performs the relocation move (does not delete an existing target).
     pub(crate) relocate: fn(&Path, &Path) -> Result<RelocateOutcome>,
     /// Spawns the relocated copy with `/delete <old_dir>` so it can remove the
@@ -404,6 +419,7 @@ impl Host {
         Host {
             drives: fixed_drives,
             load_config: load_config_from_root,
+            installed_zona: production_installed_zona,
             relocate: relocate_to_drive,
             spawn_relocated_copy: preflight::spawn_relocated_copy,
             start_download: run::start_download,
@@ -683,6 +699,7 @@ impl App {
                 self.open_settings();
                 Ok(())
             }
+            Event::StartZonaUpdate => self.start_zona_update(),
             Event::CloseSettings => {
                 self.close_settings();
                 Ok(())
@@ -737,13 +754,59 @@ impl App {
             config.steps.len(),
         );
 
-        self.view.choices = config.choices.clone();
+        let installed = self.detect_zona();
+        let choices = match &config.latest_zona_version {
+            Some(latest) => {
+                zona_version::filter_choices(&config.choices, installed.as_deref(), latest)
+            }
+            None => config.choices.clone(),
+        };
+        self.view.zona_update_available = zona_version::update_available(
+            installed.as_deref(),
+            config.latest_zona_version.as_deref(),
+        );
+        self.view.installed_zona_version = installed;
+        self.view.latest_zona_version = config.latest_zona_version.clone();
+        let total_branches = config.choices.len();
+        self.view.choices = choices;
+        log::info!(
+            target: "app:enter_choices",
+            "installed Zona: {}; visible branches: {}/{}",
+            self.view.installed_zona_version.as_deref().unwrap_or("none"),
+            self.view.choices.len(),
+            total_branches,
+        );
         self.selected.clear();
         self.view.selected.clear();
         // An empty selection is never a complete root->leaf path.
-        self.view.can_confirm = is_complete_choice_path(&config.choices, &self.selected);
+        self.view.can_confirm = is_complete_choice_path(&self.view.choices, &self.selected);
         self.config = Some(config);
         self.view.phase = Phase::Choices;
+        Ok(())
+    }
+
+    /// Detects the installed Zona version for this install root.
+    fn detect_zona(&self) -> Option<String> {
+        let detect = self.host.installed_zona;
+        detect(&self.install_root)
+    }
+
+    /// `StartZonaUpdate`: enters the choices screen with the `update_zona`
+    /// branch preselected.
+    fn start_zona_update(&mut self) -> Result<()> {
+        if !matches!(&self.view.phase, Phase::Launcher { .. }) {
+            return Ok(());
+        }
+        self.enter_choices()?;
+        if matches!(&self.view.phase, Phase::Choices)
+            && self
+                .view
+                .choices
+                .iter()
+                .any(|node| node.id == "update_zona")
+        {
+            self.toggle_choice("update_zona", true);
+        }
         Ok(())
     }
 
@@ -775,10 +838,25 @@ impl App {
         let paths = paths::resolved_paths(&self.install_root);
         let game_exe = paths.mo2.join(finish::GAME_EXE_FILE);
         let game_present = game_exe.is_file();
+
+        let installed = self.detect_zona();
+        let latest = match (self.host.load_config)(&self.install_root) {
+            Ok(config) => config.latest_zona_version,
+            Err(error) => {
+                log::debug!(target: "app:enter_launcher", "config load failed: {error}");
+                None
+            }
+        };
+        self.view.zona_update_available =
+            zona_version::update_available(installed.as_deref(), latest.as_deref());
+        self.view.installed_zona_version = installed;
+        self.view.latest_zona_version = latest;
+
         log::info!(
             target: "app:enter_launcher",
-            "launcher shown; game present: {game_present} ({})",
+            "launcher shown; game present: {game_present} ({}); installed Zona: {}",
             game_exe.display(),
+            self.view.installed_zona_version.as_deref().unwrap_or("none"),
         );
         self.view.phase = Phase::Launcher { game_present };
     }
@@ -918,24 +996,20 @@ impl App {
     /// enforces "one pick per level" and the mutual exclusivity of the top-level
     /// branches. Deselecting a node removes it and its descendants.
     fn toggle_choice(&mut self, id: &str, on: bool) {
-        if !matches!(&self.view.phase, Phase::Choices) {
+        if !matches!(&self.view.phase, Phase::Choices) || self.config.is_none() {
             return;
         }
-        let config = match &self.config {
-            Some(config) => config,
-            None => return,
-        };
         let mut selected = self.selected.clone();
-        if let Some(path) = resolve_choice_path(&config.choices, id, &selected) {
+        if let Some(path) = resolve_choice_path(&self.view.choices, id, &selected) {
             if on {
                 selected = path.into_iter().collect();
-            } else if let Some(node) = node_at_path(&config.choices, &path) {
+            } else if let Some(node) = node_at_path(&self.view.choices, &path) {
                 remove_ids(node, &mut selected);
             }
         }
         self.selected = selected;
         self.view.selected = self.selected.clone();
-        self.view.can_confirm = is_complete_choice_path(&config.choices, &self.selected);
+        self.view.can_confirm = is_complete_choice_path(&self.view.choices, &self.selected);
     }
 
     /// `ConfirmChoices`: resolves the work set and enters `Downloading`.
@@ -1383,8 +1457,9 @@ impl App {
 /// current selection context (pure).
 ///
 /// The tree is not a set of unique ids: the real `config.yaml` repeats `sss21`,
-/// `sss23`, `bhs_hud` and `clean_hud` under all three top-level branches
-/// (`install_zona`, `update_graphics`, `update_zona`). A naive depth-first first
+/// `sss24`, `sss21_bhs_hud`, `sss24_bhs_hud` and the other HUD leaves under all
+/// three top-level branches (`install_zona`, `update_graphics`, `update_zona`).
+/// A naive depth-first first
 /// match would therefore let a toggle of a repeated id silently jump to a
 /// different branch. Instead every path ending at `id` is collected and scored:
 /// the path with the longest prefix already contained in `selected` wins (i.e.
@@ -1524,6 +1599,12 @@ fn load_config_from_root(install_root: &Path) -> Result<Config> {
     config::parse_config(&text)
 }
 
+/// Production `installed_zona`: scans `..\mo2` for the installed Zona version.
+fn production_installed_zona(install_root: &Path) -> Option<String> {
+    let paths = paths::resolved_paths(install_root);
+    zona_version::detect_installed_zona(&paths.mo2)
+}
+
 /// Production `relocate`: the real relocation move.
 fn relocate_to_drive(exe_dir: &Path, drive: &Path) -> Result<RelocateOutcome> {
     relocate::relocate(exe_dir, drive)
@@ -1638,7 +1719,7 @@ fn steam_art_dir(install_root: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Asset, ChoiceSpec, Step};
+    use crate::config::{Asset, ChoiceSpec, Step, VersionGate};
     use crate::paths::RootMode;
     use std::collections::BTreeMap;
     use std::sync::atomic::AtomicU64;
@@ -1653,6 +1734,7 @@ mod tests {
             id: id.to_string(),
             label: id.to_string(),
             description: String::new(),
+            when: None,
             choices: children,
         }
     }
@@ -1723,6 +1805,7 @@ mod tests {
             version: 1,
             current_version: None,
             github_repo: None,
+            latest_zona_version: None,
             choices: tree(),
             assets: vec![
                 asset("template", ChoiceSpec::One("base".to_string())),
@@ -1769,6 +1852,43 @@ mod tests {
 
     fn ok_config(_root: &Path) -> Result<Config> {
         Ok(config())
+    }
+
+    fn no_installed_zona(_root: &Path) -> Option<String> {
+        None
+    }
+
+    fn installed_zona_138(_root: &Path) -> Option<String> {
+        Some("1.38".to_string())
+    }
+
+    fn installed_zona_1385(_root: &Path) -> Option<String> {
+        Some("1.38.5".to_string())
+    }
+
+    fn gated_node(id: &str, when: VersionGate, child: &str) -> ChoiceNode {
+        ChoiceNode {
+            when: Some(when),
+            ..node(id, vec![leaf(child)])
+        }
+    }
+
+    /// A config with the real version-gate layout: each top-level branch is
+    /// gated on the installed Zona version.
+    fn gated_config(_root: &Path) -> Result<Config> {
+        let mut config = config();
+        config.latest_zona_version = Some("1.38.5".to_string());
+        config.choices = vec![
+            gated_node("install_zona", VersionGate::None, "install_leaf"),
+            gated_node("update_graphics", VersionGate::Latest, "latest_leaf"),
+            gated_node(
+                "update_graphics_legacy",
+                VersionGate::Exact("1.38".to_string()),
+                "legacy_leaf",
+            ),
+            gated_node("update_zona", VersionGate::Outdated, "update_leaf"),
+        ];
+        Ok(config)
     }
 
     /// Like `ok_config` but with the ids-repeated-under-every-branch tree.
@@ -2021,6 +2141,7 @@ mod tests {
         Host {
             drives: ok_drives,
             load_config: ok_config,
+            installed_zona: no_installed_zona,
             relocate: relocate_by_fs,
             spawn_relocated_copy: spawn_disabled,
             start_download: ok_download,
@@ -2870,6 +2991,123 @@ mod tests {
             App::bootstrap(outcome(false, root.clone()), test_host()).expect("bootstrap");
         app.handle(Event::LaunchInstaller).expect("launch installer");
         assert_eq!(app.view_model().phase, Phase::Choices);
+        cleanup(&root);
+    }
+
+    fn visible_branch_ids(app: &App) -> Vec<String> {
+        app.view_model()
+            .choices
+            .iter()
+            .map(|node| node.id.clone())
+            .collect()
+    }
+
+    /// A machine without Zona only offers the fresh install.
+    #[test]
+    fn fresh_install_shows_only_the_install_branch() {
+        let root = unique_temp_dir("gate_fresh");
+        let mut host = test_host();
+        host.load_config = gated_config;
+        let mut app = choices_app(outcome(false, root.clone()), host).expect("bootstrap");
+
+        assert_eq!(visible_branch_ids(&app), vec!["install_zona"]);
+        assert_eq!(app.view_model().installed_zona_version, None);
+        assert!(!app.view_model().zona_update_available);
+
+        // A hidden branch cannot be toggled in.
+        app.handle(toggle("update_zona", true)).expect("hidden noop");
+        assert!(app.view_model().selected.is_empty());
+
+        cleanup(&root);
+    }
+
+    /// A v1.38 install offers the legacy graphics update and the Zona update.
+    #[test]
+    fn outdated_install_shows_the_update_and_legacy_graphics_branches() {
+        let root = unique_temp_dir("gate_outdated");
+        let mut host = test_host();
+        host.load_config = gated_config;
+        host.installed_zona = installed_zona_138;
+        let mut app = choices_app(outcome(false, root.clone()), host).expect("bootstrap");
+
+        assert_eq!(
+            visible_branch_ids(&app),
+            vec!["update_graphics_legacy", "update_zona"]
+        );
+        assert_eq!(
+            app.view_model().installed_zona_version.as_deref(),
+            Some("1.38")
+        );
+        assert!(app.view_model().zona_update_available);
+
+        // The latest-only branch is hidden.
+        app.handle(toggle("update_graphics", true)).expect("hidden noop");
+        assert!(app.view_model().selected.is_empty());
+
+        cleanup(&root);
+    }
+
+    /// A v1.38.5 install offers only the current graphics update.
+    #[test]
+    fn latest_install_shows_only_the_graphics_update_branch() {
+        let root = unique_temp_dir("gate_latest");
+        let mut host = test_host();
+        host.load_config = gated_config;
+        host.installed_zona = installed_zona_1385;
+        let mut app = choices_app(outcome(false, root.clone()), host).expect("bootstrap");
+
+        assert_eq!(visible_branch_ids(&app), vec!["update_graphics"]);
+        assert_eq!(
+            app.view_model().installed_zona_version.as_deref(),
+            Some("1.38.5")
+        );
+        assert!(!app.view_model().zona_update_available);
+
+        app.handle(toggle("update_zona", true)).expect("hidden noop");
+        assert!(app.view_model().selected.is_empty());
+
+        cleanup(&root);
+    }
+
+    /// `StartZonaUpdate` jumps straight to the choices screen with the
+    /// `update_zona` branch preselected.
+    #[test]
+    fn start_zona_update_preselects_the_update_branch() {
+        let root = unique_temp_dir("start_update");
+        let mut host = test_host();
+        host.load_config = gated_config;
+        host.installed_zona = installed_zona_138;
+        let mut app = App::bootstrap(outcome(false, root.clone()), host).expect("bootstrap");
+        assert!(matches!(app.view_model().phase, Phase::Launcher { .. }));
+        assert!(app.view_model().zona_update_available);
+
+        app.handle(Event::StartZonaUpdate).expect("start update");
+
+        assert_eq!(app.view_model().phase, Phase::Choices);
+        assert_eq!(app.view_model().selected, set(&["update_zona"]));
+        assert!(
+            !app.view_model().can_confirm,
+            "the leaf still has to be picked"
+        );
+
+        cleanup(&root);
+    }
+
+    /// Without an available update the launcher prompt is off and
+    /// `StartZonaUpdate` leaves no branch preselected.
+    #[test]
+    fn start_zona_update_without_an_update_only_opens_choices() {
+        let root = unique_temp_dir("start_update_off");
+        let mut host = test_host();
+        host.load_config = gated_config;
+        let mut app = App::bootstrap(outcome(false, root.clone()), host).expect("bootstrap");
+        assert!(!app.view_model().zona_update_available);
+
+        app.handle(Event::StartZonaUpdate).expect("start update");
+
+        assert_eq!(app.view_model().phase, Phase::Choices);
+        assert!(app.view_model().selected.is_empty());
+
         cleanup(&root);
     }
 

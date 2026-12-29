@@ -352,6 +352,7 @@ mod tests {
             id: id.to_string(),
             label: id.to_string(),
             description: String::new(),
+            when: None,
             choices: Vec::new(),
         }
     }
@@ -363,6 +364,7 @@ mod tests {
             version: 1,
             current_version: None,
             github_repo: None,
+            latest_zona_version: None,
             choices: vec![leaf("only")],
             assets: Vec::new(),
             steps: Vec::new(),
@@ -461,10 +463,15 @@ mod tests {
         Ok(())
     }
 
+    fn no_installed_zona(_root: &Path) -> Option<String> {
+        None
+    }
+
     fn test_host() -> Host {
         Host {
             drives: one_drive,
             load_config: leaf_config,
+            installed_zona: no_installed_zona,
             relocate: never_relocate,
             spawn_relocated_copy: noop_spawn,
             start_download: noop_download,

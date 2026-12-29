@@ -269,6 +269,9 @@ mod tests {
             debug_console: false,
             log_debug: false,
             firewall_rules: false,
+            installed_zona_version: None,
+            latest_zona_version: None,
+            zona_update_available: false,
         }
     }
 
