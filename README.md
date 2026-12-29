@@ -33,10 +33,12 @@ You only download the installer once, it updates itself after that. The launcher
 | Option | What it does |
 |---|---|
 | **Install Zona** | Fresh install: Anomaly, MO2, Zona, HUD, graphics profile |
-| **Update Graphics** | Changes SSS21/SSS23 or HUD without reinstalling the modpack |
+| **Update Graphics** | Changes SSS21/SSS24 or HUD without reinstalling the modpack |
 | **Update Zona** | Updates to the newest Zona version |
 
-`SSS21` is the performance profile, `SSS23` is quality and the default. Both HUDs are cosmetic.
+`SSS21` is the performance profile, `SSS24` is quality and the default. `SSS24` uses DLSS upscaling. Both HUDs are cosmetic.
+
+Only the options that fit the installed Zona version are shown. When a newer Zona is available, the launcher shows an update prompt that jumps straight to **Update Zona**.
 
 > [!WARNING]
 > **Update Zona** replaces `mo2\profiles` and `mo2\mods`. Your saves are safe, they're not in there, but mods you added yourself and any custom load order are gone.
