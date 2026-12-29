@@ -256,6 +256,9 @@ pub struct ViewModel {
     /// Whether the installed Zona is older than `latest_zona_version`; drives
     /// the launcher update prompt.
     pub zona_update_available: bool,
+    /// Whether the user clicked "Maybe later" on the launcher update popup for
+    /// this run.
+    pub zona_update_dismissed: bool,
 }
 
 impl ViewModel {
@@ -280,6 +283,7 @@ impl ViewModel {
             installed_zona_version: None,
             latest_zona_version: None,
             zona_update_available: false,
+            zona_update_dismissed: false,
         }
     }
 }
@@ -357,6 +361,8 @@ pub enum Event {
     OpenSettings,
     /// The user clicked the launcher's Zona update prompt.
     StartZonaUpdate,
+    /// The user chose "Maybe later" on the launcher's Zona update popup.
+    DismissZonaUpdate,
     /// The user asked to restart the install from scratch.
     RestartInstall,
     /// The user pressed Finish (Screen 4).
@@ -700,6 +706,10 @@ impl App {
                 Ok(())
             }
             Event::StartZonaUpdate => self.start_zona_update(),
+            Event::DismissZonaUpdate => {
+                self.dismiss_zona_update();
+                Ok(())
+            }
             Event::CloseSettings => {
                 self.close_settings();
                 Ok(())
@@ -808,6 +818,14 @@ impl App {
             self.toggle_choice("update_zona", true);
         }
         Ok(())
+    }
+
+    /// `DismissZonaUpdate`: hides the launcher update popup for this run.
+    fn dismiss_zona_update(&mut self) {
+        if !matches!(&self.view.phase, Phase::Launcher { .. }) {
+            return;
+        }
+        self.view.zona_update_dismissed = true;
     }
 
     /// Enters the launcher window, resolving whether the game is installed.
@@ -3089,6 +3107,27 @@ mod tests {
             !app.view_model().can_confirm,
             "the leaf still has to be picked"
         );
+
+        cleanup(&root);
+    }
+
+    /// `DismissZonaUpdate` hides the launcher popup for the rest of the run
+    /// without clearing the underlying availability.
+    #[test]
+    fn dismiss_zona_update_hides_the_popup() {
+        let root = unique_temp_dir("dismiss_update");
+        let mut host = test_host();
+        host.load_config = gated_config;
+        host.installed_zona = installed_zona_138;
+        let mut app = App::bootstrap(outcome(false, root.clone()), host).expect("bootstrap");
+        assert!(app.view_model().zona_update_available);
+        assert!(!app.view_model().zona_update_dismissed);
+
+        app.handle(Event::DismissZonaUpdate).expect("dismiss");
+
+        assert!(app.view_model().zona_update_available);
+        assert!(app.view_model().zona_update_dismissed);
+        assert!(matches!(app.view_model().phase, Phase::Launcher { .. }));
 
         cleanup(&root);
     }

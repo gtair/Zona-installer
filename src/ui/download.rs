@@ -113,7 +113,8 @@ fn draw_bar(ui: &mut egui::Ui, row: &DownloadRow, bar_fraction: Option<f32>) {
         }
         DownloadStatus::Downloading => {
             if let Some(progress) = &row.progress {
-                ui.add(
+                super::progress_bar(
+                    ui,
                     egui::ProgressBar::new(fraction)
                         .text(format!("{} / {}", progress.done, progress.total)),
                 );
@@ -122,7 +123,8 @@ fn draw_bar(ui: &mut egui::Ui, row: &DownloadRow, bar_fraction: Option<f32>) {
             }
         }
         DownloadStatus::Verifying => {
-            ui.add(
+            super::progress_bar(
+                ui,
                 egui::ProgressBar::new(1.0)
                     .animate(true)
                     .text("Verifying..."),
@@ -138,10 +140,10 @@ fn draw_bar(ui: &mut egui::Ui, row: &DownloadRow, bar_fraction: Option<f32>) {
             } else {
                 "Completed".to_string()
             };
-            ui.add(egui::ProgressBar::new(1.0).text(caption));
+            super::progress_bar(ui, egui::ProgressBar::new(1.0).text(caption));
         }
         DownloadStatus::Failed => {
-            ui.add(egui::ProgressBar::new(fraction).text("Failed"));
+            super::progress_bar(ui, egui::ProgressBar::new(fraction).text("Failed"));
         }
     }
 }
@@ -245,7 +247,7 @@ fn draw_multipart_row(ui: &mut egui::Ui, stem: &str, parts: &[&DownloadRow]) {
         DownloadStatus::Checking => empty_bar(ui, "Checking...", true),
         DownloadStatus::Verifying => empty_bar(ui, "Verifying...", true),
         _ => {
-            ui.add(egui::ProgressBar::new(avg).text(bar_text));
+            super::progress_bar(ui, egui::ProgressBar::new(avg).text(bar_text));
         }
     }
 
@@ -391,6 +393,7 @@ mod tests {
             installed_zona_version: None,
             latest_zona_version: None,
             zona_update_available: false,
+            zona_update_dismissed: false,
         }
     }
 
@@ -600,6 +603,64 @@ mod tests {
         let refs: Vec<&DownloadRow> = incomplete.iter().collect();
         assert_eq!(group_fraction(&refs), Some(0.05));
         assert_eq!(group_fraction(&[]), None, "an empty group is indeterminate");
+    }
+
+    /// The theme sets `selection.stroke` to black for selected text; the bar
+    /// caption must still be readable over the dark unfilled track.
+    #[test]
+    fn progress_caption_is_not_black_on_the_dark_track() {
+        fn find_caption_color(
+            shapes: &[egui::epaint::ClippedShape],
+            caption: &str,
+        ) -> Option<egui::Color32> {
+            fn walk(
+                shape: &egui::epaint::Shape,
+                caption: &str,
+                out: &mut Option<egui::Color32>,
+            ) {
+                match shape {
+                    egui::epaint::Shape::Text(text) => {
+                        if text.galley.text() == caption {
+                            *out = Some(text.fallback_color);
+                        }
+                    }
+                    egui::epaint::Shape::Vec(shapes) => {
+                        for shape in shapes {
+                            walk(shape, caption, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut out = None;
+            for clipped in shapes {
+                walk(&clipped.shape, caption, &mut out);
+            }
+            out
+        }
+
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let input = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1024.0, 768.0),
+            )),
+            ..Default::default()
+        };
+        let view = view(vec![row_with("anomaly.7z", Some(25), "1MiB", "4MiB")]);
+        let run = |ctx: &egui::Context| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut events = Vec::new();
+                draw(ui, &view, &mut events);
+            });
+        };
+        let _ = ctx.run(input(), |ctx| run(ctx));
+        let output = ctx.run(input(), |ctx| run(ctx));
+
+        let color = find_caption_color(&output.shapes, "1MiB / 4MiB")
+            .expect("the progress caption must be painted");
+        assert_eq!(color, egui::Color32::from_gray(180));
     }
 
     /// A fixture with progress records renders a real per-file bar, the multipart

@@ -153,7 +153,7 @@ pub struct Step {
     /// Optional gating selector; absent means "always run".
     #[serde(default)]
     pub choice: Option<ChoiceSpec>,
-    /// `create_dir` / `delete` target directories (first occurrence).
+    /// `create_dir` / `delete` target directories or files.
     #[serde(default)]
     pub dir: Option<DirSpec>,
     /// `extract` archive path (required for `extract`).
@@ -749,6 +749,25 @@ steps:
 
         let update_zona = step_names(&["update_zona", "sss21", "sss21_clean_hud"]);
         assert!(update_zona.contains(&"delete_old_zona".to_string()));
+        let delete_old = crate::gating::needed_steps(
+            &config,
+            &["update_zona", "sss21", "sss21_clean_hud"]
+                .iter()
+                .map(|id| (*id).to_string())
+                .collect(),
+        )
+        .into_iter()
+        .find(|step| step.name == "delete_old_zona")
+        .expect("delete_old_zona runs on update_zona");
+        assert_eq!(
+            delete_old.dir,
+            Some(DirSpec::Many(vec![
+                "../mo2/profiles".to_string(),
+                "../mo2/mods".to_string(),
+                "../anomaly/db/mods/00_modded_exes_gamedata.db0".to_string(),
+            ])),
+            "update_zona must remove the leftover v1.38 modded-exes gamedata db"
+        );
         assert!(update_zona.contains(&"install_zona".to_string()));
         assert!(update_zona.contains(&"install_bin_sss21".to_string()));
         assert!(update_zona.contains(&"install_user_settings_user_ltx".to_string()));

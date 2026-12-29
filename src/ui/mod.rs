@@ -11,6 +11,19 @@ pub mod settings;
 
 use eframe::egui;
 
+/// Adds a `ProgressBar`, overriding its caption color.
+///
+/// `egui` paints the bar caption with `visuals.selection.stroke.color`, which
+/// the Zona theme sets to black for selected text; that made the caption
+/// unreadable on the dark unfilled track. Use the default grey instead.
+pub fn progress_bar(ui: &mut egui::Ui, bar: egui::ProgressBar) -> egui::Response {
+    ui.scope(|ui| {
+        ui.visuals_mut().override_text_color = Some(egui::Color32::from_gray(180));
+        ui.add(bar)
+    })
+    .inner
+}
+
 /// The credits notice shown at the bottom of every screen.
 ///
 /// The shell renders it in a `TopBottomPanel::bottom`, which pins it to the

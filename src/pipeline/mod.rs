@@ -249,7 +249,8 @@ pub fn create_dir_step(
     Ok(())
 }
 
-/// `delete`: recursively removes every directory in `dir` (single or list).
+/// `delete`: recursively removes every directory and every file in `dir`
+/// (single or list).
 ///
 /// A path that does not exist is skipped silently (matches the old behavior). A
 /// path that exists but cannot be removed is a fatal I/O error. A count-based
@@ -269,8 +270,8 @@ pub fn delete_step(
             percent: Some(count_percent(i, total)),
             detail: Some(format!("Deleting {}", path.display())),
         });
-        match std::fs::remove_dir_all(&path) {
-            Ok(()) => {}
+        let metadata = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
             // Missing path: skip silently, but still log at DEBUG for post-mortems.
             Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
                 log::debug!(
@@ -279,15 +280,26 @@ pub fn delete_step(
                     step.name,
                     path.display(),
                 );
+                continue;
             }
             Err(source) => {
                 return Err(AppError::Io {
-                    context: format!("delete directory for step '{}'", step.name),
+                    context: format!("inspect path for delete step '{}'", step.name),
                     path: Some(path),
                     source,
                 });
             }
-        }
+        };
+        let removed = if metadata.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        removed.map_err(|source| AppError::Io {
+            context: format!("delete path for step '{}'", step.name),
+            path: Some(path),
+            source,
+        })?;
     }
     Ok(())
 }
@@ -647,6 +659,33 @@ mod tests {
         };
         delete_step(&install_root, &missing, 0, &mut |_| {})
             .expect("a missing dir is skipped silently");
+
+        cleanup(&root);
+    }
+
+    #[test]
+    fn delete_removes_a_file_and_skips_a_missing_file_silently() {
+        let root = temp_root("delete_file");
+        let install_root = root.join("installer");
+        let mods = install_root.join("db/mods");
+        std::fs::create_dir_all(&mods).expect("create db mods dir");
+        std::fs::write(mods.join("stale.db0"), b"stale").expect("write stale db0");
+
+        let remove = Step {
+            dir: Some(DirSpec::One("db/mods/stale.db0".to_string())),
+            ..step("delete_stale_db", "delete")
+        };
+        delete_step(&install_root, &remove, 0, &mut |_| {})
+            .expect("deleting a file must succeed");
+        assert!(!mods.join("stale.db0").exists());
+        assert!(mods.is_dir(), "the parent directory must stay");
+
+        let missing = Step {
+            dir: Some(DirSpec::One("db/mods/stale.db0".to_string())),
+            ..step("delete_missing_file", "delete")
+        };
+        delete_step(&install_root, &missing, 0, &mut |_| {})
+            .expect("a missing file is skipped silently");
 
         cleanup(&root);
     }

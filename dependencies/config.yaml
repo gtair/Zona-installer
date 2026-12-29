@@ -7,7 +7,7 @@ latest_zona_version: "1.38.5"
 choices:
   - id: install_zona
     label: "Install Zona"
-    description: "Installs the Zona modpack and Mod Organizer 2 to your system."
+    description: "Installs Zona v1.38.5 and Mod Organizer 2 on your system."
     when: none
     choices:
       - id: sss21
@@ -23,7 +23,7 @@ choices:
 
       - id: sss24
         label: "SSS24"
-        description: "Higher visual quality, less performance. Uses DLSS upscaling. The default choice for most users"
+        description: "Higher visual quality, less performance. The default choice for most users"
         choices:
           - id: sss24_clean_hud
             label: "Medik Device Clean HUD"
@@ -50,7 +50,7 @@ choices:
 
       - id: sss24
         label: "SSS24"
-        description: "Higher visual quality, less performance. Uses DLSS upscaling. The default choice for most users"
+        description: "Higher visual quality, less performance. The default choice for most users"
         choices:
           - id: sss24_clean_hud
             label: "Medik Device Clean HUD"
@@ -101,7 +101,7 @@ choices:
 
       - id: sss24
         label: "SSS24"
-        description: "Higher visual quality, less performance. Uses DLSS upscaling. The default choice for most users"
+        description: "Higher visual quality, less performance. The default choice for most users"
         choices:
           - id: sss24_clean_hud
             label: "Medik Device Clean HUD"
@@ -138,31 +138,37 @@ assets:
   - id: download_zona_1
     file: zona_multipart.7z.001
     url: https://github.com/gtair/filehost-1/releases/download/v1.38.5/zona_multipart.7z.001
+    sha256: "69eca9cb2a2e0f3cbcff6d7e870639dfa46854333f911e6e069864c6efed3beb"
     choice: ["install_zona", "update_zona"]
 
   - id: download_zona_2
     file: zona_multipart.7z.002
     url: https://github.com/gtair/filehost-1/releases/download/v1.38.5/zona_multipart.7z.002
+    sha256: "7ada99bf8d63043daf2c2096969eef322e26e51fda63f955d0b8d6e958c18ff9"
     choice: ["install_zona", "update_zona"]
 
   - id: download_zona_3
     file: zona_multipart.7z.003
     url: https://github.com/gtair/filehost-1/releases/download/v1.38.5/zona_multipart.7z.003
+    sha256: "a6fcf11607b846a06305bc0e7202d30722a09a2078f0317ec1b1f73dad7c19a8"
     choice: ["install_zona", "update_zona"]
 
   - id: download_zona_4
     file: zona_multipart.7z.004
     url: https://github.com/gtair/filehost-1/releases/download/v1.38.5/zona_multipart.7z.004
+    sha256: "e791fef9e5d48554bdbd8869afb3b3f9332e2625bdcd08bedb226dd7d3c7b6f7"
     choice: ["install_zona", "update_zona"]
 
   - id: download_zona_5
     file: zona_multipart.7z.005
     url: https://github.com/gtair/filehost-1/releases/download/v1.38.5/zona_multipart.7z.005
+    sha256: "67ae44b0d7665d1b970b1792be7177badd5ebf7354b1a4805dd472d8660ba5c4"
     choice: ["install_zona", "update_zona"]
 
   - id: download_zona_6
     file: zona_multipart.7z.006
     url: https://github.com/gtair/filehost-1/releases/download/v1.38.5/zona_multipart.7z.006
+    sha256: "f246be6bdc5a81c9568501ddd3bf93e5938ec64aefbf99c16170419bde295d24"
     choice: ["install_zona", "update_zona"]
 
   - id: download_zona_profiles
@@ -257,7 +263,7 @@ steps:
   - name: delete_old_zona
     action: delete
     choice: update_zona
-    dir: ["../mo2/profiles", "../mo2/mods"]
+    dir: ["../mo2/profiles", "../mo2/mods", "../anomaly/db/mods/00_modded_exes_gamedata.db0"]
 
   - name: install_zona
     action: extract

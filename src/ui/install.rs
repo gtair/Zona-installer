@@ -24,7 +24,10 @@ pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
     ui.add_space(8.0);
 
     // One overall bar; the running step's percentage smooths it.
-    ui.add(egui::ProgressBar::new(overall_fraction(&view.install)).text(bar_text(&view.install)));
+    super::progress_bar(
+        ui,
+        egui::ProgressBar::new(overall_fraction(&view.install)).text(bar_text(&view.install)),
+    );
 
     ui.add_space(6.0);
 
@@ -194,6 +197,7 @@ mod tests {
             installed_zona_version: None,
             latest_zona_version: None,
             zona_update_available: false,
+            zona_update_dismissed: false,
         }
     }
 

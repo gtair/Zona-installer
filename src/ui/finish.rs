@@ -140,6 +140,7 @@ mod tests {
             installed_zona_version: None,
             latest_zona_version: None,
             zona_update_available: false,
+            zona_update_dismissed: false,
         }
     }
 

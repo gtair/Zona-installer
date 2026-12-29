@@ -14,6 +14,8 @@ const ZONA_KEY: &str = "__launcher_zona__";
 const SETTINGS_KEY: &str = "__launcher_settings__";
 #[cfg(test)]
 const UPDATE_KEY: &str = "__launcher_update__";
+#[cfg(test)]
+const LATER_KEY: &str = "__launcher_update_later__";
 
 /// Renders the launcher screen, or nothing for a phase it does not own.
 pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
@@ -74,25 +76,78 @@ pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
                     .weak(),
             );
         }
-
-        if view.zona_update_available {
-            ui.add_space(16.0);
-            ui.label(
-                egui::RichText::new(zona_update_message(view))
-                    .size(12.0)
-                    .weak(),
-            );
-            ui.add_space(6.0);
-            let update = ui.add(egui::Button::new("Update Zona").min_size(egui::vec2(180.0, 34.0)));
-            #[cfg(test)]
-            record_rect(UPDATE_KEY, update.rect, update.enabled());
-            if update.clicked() {
-                events.push(Event::StartZonaUpdate);
-            }
-        }
     });
 
     draw_settings_gear(ui, events);
+
+    if view.zona_update_available && !view.zona_update_dismissed {
+        draw_update_popup(ui.ctx(), view, events);
+    }
+}
+
+/// The startup popup announcing a newer Zona, with Update and Maybe later.
+fn draw_update_popup(ctx: &egui::Context, view: &ViewModel, events: &mut Vec<Event>) {
+    let frame = egui::Frame::popup(&ctx.style())
+        .inner_margin(egui::Margin::symmetric(24, 20))
+        .corner_radius(egui::CornerRadius::same(10));
+
+    let modal = egui::Modal::new(egui::Id::new("zona_update_popup"))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width(360.0);
+            // The theme's `strong_text_color` is black (the active button's
+            // text color), so the heading sets white explicitly.
+            ui.label(
+                egui::RichText::new("Zona update available")
+                    .size(18.0)
+                    .color(egui::Color32::WHITE),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(zona_update_message(view))
+                    .size(13.0)
+                    .weak(),
+            );
+            ui.add_space(20.0);
+
+            let button_size = egui::vec2(104.0, 30.0);
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let later = ui.add(
+                    egui::Button::new(egui::RichText::new("Maybe later").size(13.0))
+                        .min_size(button_size)
+                        .corner_radius(4),
+                );
+                #[cfg(test)]
+                record_rect(LATER_KEY, later.rect, later.enabled());
+                if later.clicked() {
+                    events.push(Event::DismissZonaUpdate);
+                }
+
+                ui.add_space(8.0);
+
+                let update = ui.add(
+                    egui::Button::new(
+                        egui::RichText::new("Update")
+                            .size(13.0)
+                            .color(egui::Color32::BLACK),
+                    )
+                    .fill(crate::theme::ACCENT)
+                    .stroke(egui::Stroke::NONE)
+                    .min_size(button_size)
+                    .corner_radius(4),
+                );
+                #[cfg(test)]
+                record_rect(UPDATE_KEY, update.rect, update.enabled());
+                if update.clicked() {
+                    events.push(Event::StartZonaUpdate);
+                }
+            });
+        });
+
+    if modal.should_close() {
+        events.push(Event::DismissZonaUpdate);
+    }
 }
 
 /// The text shown on the launcher when a newer Zona is installed than
@@ -226,6 +281,7 @@ mod tests {
             installed_zona_version: None,
             latest_zona_version: None,
             zona_update_available: false,
+            zona_update_dismissed: false,
         }
     }
 
@@ -360,7 +416,7 @@ mod tests {
     }
 
     #[test]
-    fn launcher_shows_the_update_prompt_only_when_available() {
+    fn launcher_shows_the_update_popup_only_when_available() {
         let ctx = egui::Context::default();
         draw_frame(&ctx, &view(true), Vec::new());
         assert!(
@@ -375,10 +431,29 @@ mod tests {
             ids.contains(&UPDATE_KEY.to_string()),
             "the update button must be shown: {ids:?}"
         );
+        assert!(
+            ids.contains(&LATER_KEY.to_string()),
+            "the maybe-later button must be shown: {ids:?}"
+        );
 
         assert_eq!(
             click(&ctx, &update, UPDATE_KEY),
             vec![Event::StartZonaUpdate]
+        );
+        assert_eq!(
+            click(&ctx, &update, LATER_KEY),
+            vec![Event::DismissZonaUpdate]
+        );
+
+        let dismissed = ViewModel {
+            zona_update_dismissed: true,
+            ..update
+        };
+        draw_frame(&ctx, &dismissed, Vec::new());
+        let ids: Vec<String> = recorded().into_iter().map(|(id, _, _)| id).collect();
+        assert!(
+            !ids.contains(&UPDATE_KEY.to_string()) && !ids.contains(&LATER_KEY.to_string()),
+            "the popup must stay hidden once dismissed: {ids:?}"
         );
     }
 
