@@ -124,6 +124,7 @@ mod tests {
             install: InstallProgress {
                 step: 0,
                 total: 0,
+                weights: Vec::new(),
                 label: None,
                 percent: None,
                 detail: None,

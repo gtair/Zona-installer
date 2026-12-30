@@ -19,13 +19,17 @@ pub(crate) fn restart_install(app: &mut App) -> Result<()> {
         return Ok(());
     }
 
-    let total = match &app.config {
-        Some(config) => gating::needed_steps(config, &app.selected).len(),
-        None => 0,
+    let weights = match &app.config {
+        Some(config) => gating::needed_steps(config, &app.selected)
+            .into_iter()
+            .map(|step| step.weight)
+            .collect::<Vec<_>>(),
+        None => Vec::new(),
     };
     app.view.install = InstallProgress {
         step: 0,
-        total,
+        total: weights.len(),
+        weights,
         label: None,
         percent: None,
         detail: None,

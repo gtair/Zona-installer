@@ -115,6 +115,9 @@ pub struct InstallProgress {
     pub step: usize,
     /// Number of applicable steps (the bar denominator).
     pub total: usize,
+    /// Relative time weights of the applicable steps, in config order. The bar
+    /// normalizes against their sum at runtime.
+    pub weights: Vec<u32>,
     /// The label of the running step, when known.
     pub label: Option<String>,
     /// The running step's completion percentage (0-100), when the step reports
@@ -131,10 +134,40 @@ impl InstallProgress {
         InstallProgress {
             step: 0,
             total: 0,
+            weights: Vec::new(),
             label: None,
             percent: None,
             detail: None,
         }
+    }
+
+    /// The overall bar fraction: completed steps' weights plus the running
+    /// step's weighted percentage, divided by the sum of applicable weights.
+    ///
+    /// Falls back to equal slicing when no weights were recorded or every
+    /// applicable weight is zero, and is empty when there are no applicable
+    /// steps.
+    pub fn overall_fraction(&self) -> f32 {
+        if self.total == 0 {
+            return 0.0;
+        }
+        let within = self.percent.unwrap_or(0).min(100) as f32 / 100.0;
+        if self.weights.len() != self.total {
+            return ((self.step as f32 + within) / self.total as f32).clamp(0.0, 1.0);
+        }
+        let total_weight: u64 = self.weights.iter().map(|&w| u64::from(w)).sum();
+        if total_weight == 0 {
+            return ((self.step as f32 + within) / self.total as f32).clamp(0.0, 1.0);
+        }
+        let completed_weight: u64 = self
+            .weights
+            .iter()
+            .take(self.step.min(self.total))
+            .map(|&w| u64::from(w))
+            .sum();
+        let current_weight = self.weights.get(self.step).copied().unwrap_or(0) as f32;
+        ((completed_weight as f32 + current_weight * within) / total_weight as f32)
+            .clamp(0.0, 1.0)
     }
 }
 
@@ -1041,7 +1074,7 @@ impl App {
         if !self.view.can_confirm {
             return Ok(());
         }
-        let (downloads, total) = match &self.config {
+        let (downloads, weights) = match &self.config {
             Some(config) => {
                 let downloads = gating::needed_assets(config, &self.selected)
                     .into_iter()
@@ -1052,11 +1085,15 @@ impl App {
                         progress: None,
                     })
                     .collect::<Vec<_>>();
-                let total = gating::needed_steps(config, &self.selected).len();
-                (downloads, total)
+                let weights = gating::needed_steps(config, &self.selected)
+                    .into_iter()
+                    .map(|step| step.weight)
+                    .collect::<Vec<_>>();
+                (downloads, weights)
             }
             None => return Ok(()),
         };
+        let total = weights.len();
         // The ids, sorted, so a run log records WHICH options were picked and the
         // line is deterministic across runs (the selected set is unordered).
         let mut selected: Vec<&str> = self.selected.iter().map(String::as_str).collect();
@@ -1072,6 +1109,7 @@ impl App {
         self.view.install = InstallProgress {
             step: 0,
             total,
+            weights,
             label: None,
             percent: None,
             detail: None,

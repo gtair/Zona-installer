@@ -82,17 +82,12 @@ pub fn draw(ui: &mut egui::Ui, view: &ViewModel, events: &mut Vec<Event>) {
     }
 }
 
-/// The overall bar fraction: `(step + percent/100) / total`.
+/// The overall bar fraction, weighted by the configured step weights.
 ///
 /// `step` steps have finished; the running step's `percent` advances the bar
 /// *inside* the step. With no applicable steps the bar is empty.
 fn overall_fraction(install: &InstallProgress) -> f32 {
-    if install.total == 0 {
-        0.0
-    } else {
-        let within = install.percent.unwrap_or(0) as f32 / 100.0;
-        ((install.step as f32 + within) / install.total as f32).clamp(0.0, 1.0)
-    }
+    install.overall_fraction()
 }
 
 /// The overall bar's text: `completed/total`.
@@ -153,6 +148,7 @@ mod tests {
         InstallProgress {
             step,
             total,
+            weights: vec![1; total],
             label: label.map(str::to_string),
             percent: None,
             detail: None,
@@ -170,6 +166,7 @@ mod tests {
         InstallProgress {
             step,
             total,
+            weights: vec![1; total],
             label: label.map(str::to_string),
             percent,
             detail: detail.map(str::to_string),
@@ -246,6 +243,36 @@ mod tests {
         assert_eq!(
             overall_fraction(&install_with(1, 4, None, Some(100), None)),
             0.5
+        );
+    }
+
+    #[test]
+    fn overall_fraction_weights_steps_by_configured_weights() {
+        let weighted = |step, percent| InstallProgress {
+            step,
+            total: 3,
+            weights: vec![1, 3, 4],
+            label: None,
+            percent,
+            detail: None,
+        };
+        assert_eq!(overall_fraction(&weighted(0, Some(50))), 0.0625);
+        assert_eq!(overall_fraction(&weighted(1, None)), 0.125);
+        assert_eq!(overall_fraction(&weighted(1, Some(50))), 0.3125);
+        assert_eq!(overall_fraction(&weighted(2, Some(100))), 1.0);
+
+        let all_zero = InstallProgress {
+            step: 0,
+            total: 2,
+            weights: vec![0, 0],
+            label: None,
+            percent: Some(50),
+            detail: None,
+        };
+        assert_eq!(
+            overall_fraction(&all_zero),
+            0.25,
+            "an all-zero step path falls back to equal slices"
         );
     }
 
