@@ -150,6 +150,8 @@ pub struct Step {
     pub name: String,
     /// Action to run; must be one of the known actions.
     pub action: String,
+    /// Relative time weight (0-100) used to scale the overall install bar.
+    pub weight: u32,
     /// Optional gating selector; absent means "always run".
     #[serde(default)]
     pub choice: Option<ChoiceSpec>,
@@ -373,6 +375,12 @@ fn validate_assets(config: &Config, ids: &HashSet<&str>) -> Result<()> {
 
 fn validate_step(step: &Step, ids: &HashSet<&str>) -> Result<()> {
     let owner = format!("step '{}'", step.name);
+    if step.weight > 100 {
+        return Err(invalid(format!(
+            "step '{}' has weight {} outside the allowed range 0-100",
+            step.name, step.weight
+        )));
+    }
     if !KNOWN_ACTIONS.contains(&step.action.as_str()) {
         return Err(invalid(format!(
             "step '{}' has unknown action '{}'",
@@ -571,21 +579,26 @@ assets:
 steps:
   - name: prepare_dirs
     action: create_dir
+    weight: 1
     choice: install_zona
     dir: ["downloads", "../anomaly"]
   - name: install_base_anomaly
     action: extract
+    weight: 1
     choice: install_zona
     file: "downloads/anomaly.7z"
     target: "../anomaly"
   - name: delete_shader_cache
     action: delete
+    weight: 1
     dir: "../anomaly/appdata/shaders_cache/r4"
   - name: prompt_user_verify_game
     action: verify_game
+    weight: 1
     choice: install_zona
   - name: setup_mo2_ini_sss23
     action: template_fill
+    weight: 1
     choice: sss23
     source: "downloads/ModOrganizer.ini.template"
     target: "../mo2/ModOrganizer.ini"
@@ -593,6 +606,7 @@ steps:
       PROFILE_NAME: "ZONA V1.38 SSS23.5 (High Graphics)"
   - name: install_selected_settings_bhs_hud
     action: extract
+    weight: 1
     choice: bhs_hud
     file: "downloads/bhs_hud.7z"
     target: "../anomaly"
@@ -894,6 +908,12 @@ choices:
 
         let prepare = &config.steps[0];
         assert_eq!(prepare.action, "create_dir");
+        assert_eq!(prepare.weight, 1);
+        assert_eq!(config.steps[1].weight, 1);
+        assert_eq!(config.steps[2].weight, 1);
+        assert_eq!(config.steps[3].weight, 1);
+        assert_eq!(config.steps[4].weight, 1);
+        assert_eq!(config.steps[5].weight, 1);
         assert_eq!(
             prepare.dir,
             Some(DirSpec::Many(vec![
@@ -943,12 +963,34 @@ choices:
     }
 
     #[test]
+    fn rejects_weights_outside_zero_to_one_hundred() {
+        let yaml = r#"
+version: 1
+steps:
+  - name: too_heavy
+    action: create_dir
+    weight: 101
+    dir: downloads
+"#;
+        expect_config_error(yaml, "weight");
+        let ok = "version: 1\nsteps:\n  - name: zero\n    action: delete\n    weight: 0\n    dir: ../mo2/cache\n  - name: max\n    action: delete\n    weight: 100\n    dir: ../mo2/cache\n";
+        parse_config(ok).expect("0 and 100 are valid weights");
+    }
+
+    #[test]
+    fn rejects_steps_without_a_weight() {
+        let yaml = "version: 1\nsteps:\n  - name: s\n    action: delete\n    dir: ../mo2/cache\n";
+        expect_config_error(yaml, "weight");
+    }
+
+    #[test]
     fn rejects_unknown_action() {
         let yaml = r#"
 version: 1
 steps:
   - name: bad_step
     action: frobnicate
+    weight: 1
 "#;
         let err = parse_config(yaml).expect_err("unknown action must be rejected");
         match err {
@@ -968,6 +1010,7 @@ version: 1
 steps:
   - name: extract_all
     action: extract
+    weight: 1
     target: "../anomaly"
 "#;
         let err = parse_config(yaml).expect_err("extract without file must be rejected");
@@ -990,6 +1033,7 @@ version: 1
 steps:
   - name: extract_all
     action: extract
+    weight: 1
     file: ""
     target: "../anomaly"
 "#;
@@ -1082,23 +1126,23 @@ steps:
     #[test]
     fn rejects_steps_missing_their_required_fields() {
         expect_config_error(
-            "version: 1\nsteps:\n  - name: s\n    action: create_dir\n",
+            "version: 1\nsteps:\n  - name: s\n    action: create_dir\n    weight: 1\n",
             "requires 'dir'",
         );
         expect_config_error(
-            "version: 1\nsteps:\n  - name: s\n    action: delete\n",
+            "version: 1\nsteps:\n  - name: s\n    action: delete\n    weight: 1\n",
             "requires 'dir'",
         );
         expect_config_error(
-            "version: 1\nsteps:\n  - name: s\n    action: template_fill\n    target: ../mo2/a.ini\n",
+            "version: 1\nsteps:\n  - name: s\n    action: template_fill\n    weight: 1\n    target: ../mo2/a.ini\n",
             "'source' is required",
         );
         expect_config_error(
-            "version: 1\nsteps:\n  - name: s\n    action: template_fill\n    source: downloads/a\n",
+            "version: 1\nsteps:\n  - name: s\n    action: template_fill\n    weight: 1\n    source: downloads/a\n",
             "'target' is required",
         );
         expect_config_error(
-            "version: 1\nsteps:\n  - name: s\n    action: extract\n    file: downloads/a.7z\n",
+            "version: 1\nsteps:\n  - name: s\n    action: extract\n    weight: 1\n    file: downloads/a.7z\n",
             "'target' is required",
         );
     }
@@ -1107,12 +1151,12 @@ steps:
     fn rejects_paths_that_escape_the_zona_folder() {
         for bad in ["../..", "../../x", "C:\\\\Windows", "/etc", "a/../../../x"] {
             let yaml = format!(
-                "version: 1\nsteps:\n  - name: s\n    action: create_dir\n    dir: \"{bad}\"\n"
+                "version: 1\nsteps:\n  - name: s\n    action: create_dir\n    weight: 1\n    dir: \"{bad}\"\n"
             );
             expect_config_error(&yaml, "'dir'");
         }
         // One `..` (the Zona folder's children) and nested paths are fine.
-        let ok = "version: 1\nsteps:\n  - name: s\n    action: create_dir\n    dir: [\"downloads\", \"../anomaly/a/..\"]\n";
+        let ok = "version: 1\nsteps:\n  - name: s\n    action: create_dir\n    weight: 1\n    dir: [\"downloads\", \"../anomaly/a/..\"]\n";
         parse_config(ok).expect("in-bounds paths are accepted");
     }
 
@@ -1120,7 +1164,7 @@ steps:
     fn delete_must_stay_strictly_below_the_roots() {
         for bad in [".", "..", "../", "downloads/.."] {
             let yaml = format!(
-                "version: 1\nsteps:\n  - name: s\n    action: delete\n    dir: \"{bad}\"\n"
+                "version: 1\nsteps:\n  - name: s\n    action: delete\n    weight: 1\n    dir: \"{bad}\"\n"
             );
             expect_config_error(&yaml, "below");
         }
@@ -1132,7 +1176,7 @@ steps:
             "version: 1\nchoices:\n  - id: a\n    label: A\n    description: d\nassets:\n  - id: x\n    file: x.bin\n    url: https://e/x\n    sha256: {GOOD_SHA}\n    choice: typo\n"
         );
         expect_config_error(&yaml, "'typo'");
-        let yaml = "version: 1\nsteps:\n  - name: s\n    action: verify_game\n    choice: []\n";
+        let yaml = "version: 1\nsteps:\n  - name: s\n    action: verify_game\n    weight: 1\n    choice: []\n";
         expect_config_error(yaml, "empty list");
     }
 
@@ -1175,7 +1219,7 @@ steps:
 
     #[test]
     fn rejects_dotdot_in_archive_from_paths() {
-        let yaml = "version: 1\nsteps:\n  - name: s\n    action: extract\n    file: downloads/a.7z\n    target: ../anomaly\n    from: [\"../x\"]\n";
+        let yaml = "version: 1\nsteps:\n  - name: s\n    action: extract\n    weight: 1\n    file: downloads/a.7z\n    target: ../anomaly\n    from: [\"../x\"]\n";
         expect_config_error(yaml, "'from'");
     }
 }

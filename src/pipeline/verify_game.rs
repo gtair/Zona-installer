@@ -217,6 +217,7 @@ mod tests {
         Step {
             name: name.to_string(),
             action: "verify_game".to_string(),
+            weight: 1,
             choice: None,
             dir: None,
             file: None,

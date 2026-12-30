@@ -447,6 +447,7 @@ mod tests {
         Step {
             name: name.to_string(),
             action: action.to_string(),
+            weight: 1,
             choice: None,
             dir: None,
             file: None,

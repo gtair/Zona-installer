@@ -223,56 +223,66 @@ assets:
 steps:
   - name: prepare_dirs
     action: create_dir
+    weight: 1
     choice: install_zona
     dir: ["downloads", "../anomaly", "../mo2"]
 
   - name: install_base_anomaly
     action: extract
+    weight: 75
     choice: install_zona
     file: "downloads/anomaly.7z"
     target: "../anomaly"
 
   - name: install_base_mo2
     action: extract
+    weight: 1
     choice: install_zona
     file: "downloads/mod_organizer.7z"
     target: "../mo2"
 
   - name: install_bin_sss24
     action: extract
+    weight: 1
     choice: sss24
     file: "downloads/sss24_bin.zip"
     target: "../anomaly/bin"
 
   - name: install_bin_sss21
     action: extract
+    weight: 1
     choice: sss21
     file: "downloads/sss21_bin.zip"
     target: "../anomaly/bin"
 
   - name: prompt_user_verify_game
     action: verify_game
+    weight: 1
     choice: install_zona
     # launches anomaly/bin/AnomalyDX11AVX.exe directly
     # user closes the game once they've confirmed the modded exe works, then continues
 
   - name: delete_shader_cache
     action: delete
+    weight: 1
     dir: "../anomaly/appdata/shaders_cache/r4"
 
   - name: delete_old_zona
     action: delete
+    weight: 1
     choice: update_zona
     dir: ["../mo2/profiles", "../mo2/mods", "../anomaly/db/mods/00_modded_exes_gamedata.db0"]
 
   - name: install_zona
     action: extract
+    weight: 100
     choice: ["install_zona", "update_zona"]
     file: "downloads/zona_multipart.7z.001"
     target: "../mo2"
 
   - name: drop_in_profiles
     action: extract
+    weight: 1
     choice: ["install_zona", "update_zona", "update_graphics"]
     file: "downloads/zona_profiles.zip"
     target: "../mo2/profiles"
@@ -281,6 +291,7 @@ steps:
 # SSS24 MO2 SETUP
   - name: setup_mo2_ini_sss24_bhs_hud
     action: template_fill
+    weight: 1
     choice: sss24_bhs_hud
     source: "downloads/ModOrganizer.ini.template"
     target: "../mo2/ModOrganizer.ini"
@@ -289,6 +300,7 @@ steps:
 
   - name: setup_mo2_ini_sss24_clean_hud
     action: template_fill
+    weight: 1
     choice: sss24_clean_hud
     source: "downloads/ModOrganizer.ini.template"
     target: "../mo2/ModOrganizer.ini"
@@ -297,6 +309,7 @@ steps:
 
   - name: delete_unused_profiles_sss24_bhs_hud
     action: delete
+    weight: 1
     choice: sss24_bhs_hud
     dir:
       - "../mo2/profiles/ZONA V1.38.5 SSS24 (High Graphics) No HUD"
@@ -307,6 +320,7 @@ steps:
 
   - name: delete_unused_profiles_sss24_clean_hud
     action: delete
+    weight: 1
     choice: sss24_clean_hud
     dir:
       - "../mo2/profiles/ZONA V1.38.5 SSS24 (High Graphics)"
@@ -319,6 +333,7 @@ steps:
 # SSS21 MO2 SETUP
   - name: setup_mo2_ini_sss21_bhs_hud
     action: template_fill
+    weight: 1
     choice: sss21_bhs_hud
     source: "downloads/ModOrganizer.ini.template"
     target: "../mo2/ModOrganizer.ini"
@@ -327,6 +342,7 @@ steps:
 
   - name: setup_mo2_ini_sss21_clean_hud
     action: template_fill
+    weight: 1
     choice: sss21_clean_hud
     source: "downloads/ModOrganizer.ini.template"
     target: "../mo2/ModOrganizer.ini"
@@ -335,6 +351,7 @@ steps:
 
   - name: delete_unused_profiles_sss21_bhs_hud
     action: delete
+    weight: 1
     choice: sss21_bhs_hud
     dir:
       - "../mo2/profiles/ZONA V1.38.5 SSS24 (High Graphics)"
@@ -345,6 +362,7 @@ steps:
 
   - name: delete_unused_profiles_sss21_clean_hud
     action: delete
+    weight: 1
     choice: sss21_clean_hud
     dir:
       - "../mo2/profiles/ZONA V1.38.5 SSS24 (High Graphics)"
@@ -356,12 +374,14 @@ steps:
 
   - name: setup_nxm_handler
     action: template_fill
+    weight: 1
     choice: install_zona
     source: "downloads/nxmhandler.ini.template"
     target: "../mo2/nxmhandler.ini"
 
   - name: install_user_settings_axr_options
     action: extract
+    weight: 1
     choice: ["install_zona", "update_zona", "update_graphics"]
     file: "downloads/user_settings.zip"
     target: "../anomaly/gamedata/configs"
@@ -369,6 +389,7 @@ steps:
 
   - name: install_user_settings_user_ltx
     action: extract
+    weight: 1
     choice: ["install_zona", "update_zona", "update_graphics"]
     file: "downloads/user_settings.zip"
     target: "../anomaly/appdata"
@@ -378,12 +399,14 @@ steps:
 # v1.38 LEGACY UPDATE GRAPHICS
   - name: drop_in_profiles_v138
     action: extract
+    weight: 1
     choice: update_graphics_legacy
     file: "downloads/zona_profiles.7z"
     target: "../mo2/profiles"
 
   - name: setup_mo2_ini_sss23_v138
     action: template_fill
+    weight: 1
     choice: legacy_sss23
     source: "downloads/ModOrganizer.ini.template"
     target: "../mo2/ModOrganizer.ini"
@@ -392,6 +415,7 @@ steps:
 
   - name: correct_modlist_v138
     action: template_fill
+    weight: 1
     choice: ["legacy_sss21_bhs_hud", "legacy_sss23_bhs_hud"]
     source: "downloads/modlist.txt.template"
     target: "../mo2/profiles/ZONA V1.38 SSS23.5 (High Graphics)/modlist.txt"
@@ -400,11 +424,13 @@ steps:
 
   - name: delete_mo2_profile_sss21_v138
     action: delete
+    weight: 1
     choice: legacy_sss23
     dir: ["../mo2/profiles/ZONA V1.38 SSS21 (Basic Graphics)", "../mo2/profiles/ZONA V1.38 (Potato)", "../mo2/profiles/Default"]
 
   - name: setup_mo2_ini_sss21_v138
     action: template_fill
+    weight: 1
     choice: legacy_sss21
     source: "downloads/ModOrganizer.ini.template"
     target: "../mo2/ModOrganizer.ini"
@@ -413,11 +439,13 @@ steps:
 
   - name: delete_mo2_profile_sss23_v138
     action: delete
+    weight: 1
     choice: legacy_sss21
     dir: ["../mo2/profiles/ZONA V1.38 SSS23.5 (High Graphics)", "../mo2/profiles/Default"]
 
   - name: install_selected_settings_bhs_hud_v138
     action: extract
+    weight: 1
     choice: ["legacy_sss21_bhs_hud", "legacy_sss23_bhs_hud"]
     file: "downloads/bhs_hud.7z"
     target: "../anomaly"
@@ -425,6 +453,7 @@ steps:
 
   - name: install_selected_settings_clean_hud_v138
     action: extract
+    weight: 1
     choice: legacy_sss23_clean_hud
     file: "downloads/clean_hud.7z"
     target: "../anomaly"
