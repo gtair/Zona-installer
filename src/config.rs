@@ -754,11 +754,25 @@ steps:
         assert!(legacy.contains(&"install_selected_settings_bhs_hud_v138".to_string()));
         assert!(!legacy.contains(&"drop_in_profiles".to_string()));
         assert!(!legacy.contains(&"install_user_settings_axr_options".to_string()));
+        assert!(!legacy.contains(&"install_bin_sss21".to_string()));
+        assert!(!legacy.contains(&"install_bin_sss24".to_string()));
+
+        let install = step_names(&["install_zona", "sss24", "sss24_bhs_hud"]);
+        assert!(install.contains(&"install_bin_sss24".to_string()));
+        assert!(!install.contains(&"install_bin_sss21".to_string()));
+        assert!(
+            install.iter().position(|name| name == "install_bin_sss24")
+                < install
+                    .iter()
+                    .position(|name| name == "prompt_user_verify_game"),
+            "the bin archive must be installed before verify_game launches the game"
+        );
 
         let latest_graphics = step_names(&["update_graphics", "sss24", "sss24_bhs_hud"]);
         assert!(latest_graphics.contains(&"drop_in_profiles".to_string()));
         assert!(latest_graphics.contains(&"install_bin_sss24".to_string()));
         assert!(latest_graphics.contains(&"install_user_settings_axr_options".to_string()));
+        assert!(!latest_graphics.contains(&"install_bin_sss21".to_string()));
         assert!(!latest_graphics.contains(&"drop_in_profiles_v138".to_string()));
 
         let update_zona = step_names(&["update_zona", "sss21", "sss21_clean_hud"]);
@@ -778,12 +792,12 @@ steps:
             Some(DirSpec::Many(vec![
                 "../mo2/profiles".to_string(),
                 "../mo2/mods".to_string(),
-                "../anomaly/db/mods/00_modded_exes_gamedata.db0".to_string(),
             ])),
-            "update_zona must remove the leftover v1.38 modded-exes gamedata db"
+            "update_zona removes the old profiles and mods"
         );
         assert!(update_zona.contains(&"install_zona".to_string()));
         assert!(update_zona.contains(&"install_bin_sss21".to_string()));
+        assert!(!update_zona.contains(&"install_bin_sss24".to_string()));
         assert!(update_zona.contains(&"install_user_settings_user_ltx".to_string()));
         assert!(!update_zona.contains(&"drop_in_profiles_v138".to_string()));
     }

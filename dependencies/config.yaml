@@ -124,15 +124,15 @@ assets:
     choice: install_zona
 
   - id: download_sss24_bin
-    file: sss24_bin.zip
-    url: https://github.com/gtair/filehost-1/releases/download/v1.38.5/sss24_bin.zip
-    sha256: "642eac54ac0bf0b76eef9952ded913ef526c17d258269b629da126cc350c6faa"
+    file: sss24_bin.7z
+    url: https://github.com/gtair/filehost-1/releases/download/v1.38.5/sss24_bin.7z
+    sha256: "846bbfa5930a95b3e6c708e30de19bf38df5c6cc9f83fe4f9a51dde76bd28357"
     choice: sss24
 
   - id: download_sss21_bin
-    file: sss21_bin.zip
-    url: https://github.com/gtair/filehost-1/releases/download/v1.38.5/sss21_bin.zip
-    sha256: "5982a44c5e99d26ee8d34997e01d0f84113e7718274dc3efe826a3ed948d6b6a"
+    file: sss21_mt_bin.7z
+    url: https://github.com/gtair/filehost-1/releases/download/v1.38.5/sss21_mt_bin.7z
+    sha256: "d7d8b7b070171e1473f2a6e218c3ab158bcacb294dcb2cfe9377f709484b00e0"
     choice: sss21
 
   - id: download_zona_1
@@ -174,18 +174,18 @@ assets:
   - id: download_zona_profiles
     file: zona_profiles.zip
     url: https://github.com/gtair/filehost-1/releases/download/v1.38.5/zona_profiles.zip
-    sha256: "f5dd5ef9ac8b8e181c0b10f3b9921da20b450d88b88078ff48499335751a0791"
+    sha256: "16fb8cb95c890c2dfba352183475ee89118c493a424ab6664121370fe9535fbc"
     choice: ["install_zona", "update_zona", "update_graphics"]
 
   - id: download_user_settings
     file: user_settings.zip
     url: https://github.com/gtair/filehost-1/releases/download/v1.38.5/user_settings.zip
-    sha256: "dc2f14233ee2ab99d3198cc1f95d99f70d4759e96cc56d12d4f6119b733d06a5"
+    sha256: "23496a137ee0ce7c513927f2386820e11722a68664fc24c50bbacb236a91319c"
     choice: ["install_zona", "update_zona", "update_graphics"]
 
 # v1.38 legacy update graphics
   - id: download_zona_profiles_v138
-    file: zona_profiles.7z
+    file: zona_profiles_v138.7z
     url: https://github.com/gtair/filehost-1/releases/download/v1.38/zona_profiles.7z
     sha256: "DF9E189C5B7A69CC8A1297585758AEADB37BBFDD93FC7E15E49112311D8B87A8"
     choice: update_graphics_legacy
@@ -245,15 +245,15 @@ steps:
     action: extract
     weight: 1
     choice: sss24
-    file: "downloads/sss24_bin.zip"
-    target: "../anomaly/bin"
+    file: "downloads/sss24_bin.7z"
+    target: "../anomaly"
 
   - name: install_bin_sss21
     action: extract
     weight: 1
     choice: sss21
-    file: "downloads/sss21_bin.zip"
-    target: "../anomaly/bin"
+    file: "downloads/sss21_mt_bin.7z"
+    target: "../anomaly"
 
   - name: prompt_user_verify_game
     action: verify_game
@@ -271,7 +271,7 @@ steps:
     action: delete
     weight: 1
     choice: update_zona
-    dir: ["../mo2/profiles", "../mo2/mods", "../anomaly/db/mods/00_modded_exes_gamedata.db0"]
+    dir: ["../mo2/profiles", "../mo2/mods"]
 
   - name: install_zona
     action: extract
@@ -382,7 +382,7 @@ steps:
   - name: install_user_settings_axr_options
     action: extract
     weight: 1
-    choice: ["install_zona", "update_zona", "update_graphics"]
+    choice: ["install_zona", "update_zona"]
     file: "downloads/user_settings.zip"
     target: "../anomaly/gamedata/configs"
     from: ["axr_options.ltx"]
@@ -390,7 +390,7 @@ steps:
   - name: install_user_settings_user_ltx
     action: extract
     weight: 1
-    choice: ["install_zona", "update_zona", "update_graphics"]
+    choice: ["install_zona", "update_zona"]
     file: "downloads/user_settings.zip"
     target: "../anomaly/appdata"
     from: ["user.ltx"]
@@ -401,7 +401,7 @@ steps:
     action: extract
     weight: 1
     choice: update_graphics_legacy
-    file: "downloads/zona_profiles.7z"
+    file: "downloads/zona_profiles_v138.7z"
     target: "../mo2/profiles"
 
   - name: setup_mo2_ini_sss23_v138
